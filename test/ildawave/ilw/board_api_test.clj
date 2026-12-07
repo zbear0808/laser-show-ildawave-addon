@@ -1,0 +1,151 @@
+(ns ildawave.ilw.board-api-test
+  "The web API's preflight and monitor (the plan's §7.3 and §7.4), against
+   the fake board's web server."
+  (:require [clojure.test :refer [deftest is testing]]
+            [ildawave.ilw.board-api :as board-api]
+            [ildawave.ilw.driver :as driver]
+            [ildawave.ilw.fake-board :as fake]))
+
+(defn- ctx [rate] {:id :p1 :scan-rate rate :fps 60 :cancelled? (constantly false)})
+
+(defn- with-board* [opts web f]
+  (let [b (fake/start! (assoc opts :web? true))]
+    (try
+      (swap! (:web b) merge web)
+      (f b)
+      (finally (fake/stop! b)))))
+
+(defn- open! [b config rate]
+  (driver/open (merge {:host "127.0.0.1" :port (fake/port b) :web-port (fake/web-port b)} config)
+               (ctx rate)))
+
+(defn- opened
+  "Open, return [rate status], close."
+  [b config rate]
+  (let [s (open! b config rate)]
+    (try
+      [(:rate s) (select-keys (driver/status s) [:level :message])]
+      (finally (driver/close! s)))))
+
+(defn- refusal [b config rate]
+  (try (opened b config rate) nil
+       (catch clojure.lang.ExceptionInfo e [(ex-message e) (ex-data e)])))
+
+(deftest preflight-table-test
+  (testing "limit 30,000, projector 30,000"
+    (with-board* {:rate-limit 30000} {}
+      #(is (= [30000 {:level :ok}] (opened % {} 30000)))))
+  (testing "limit 25,000, projector 30,000: lowered, and the board runs at it"
+    (with-board* {:rate-limit 25000} {}
+      (fn [b]
+        (is (= [25000 {:level :warning :message "Scan rate lowered to 25000, the board's limit"}]
+               (opened b {} 30000)))
+        (is (= 25000 (:pps (fake/snapshot b)))))))
+  (testing "a rate the limit doesn't touch isn't called lowered"
+    (with-board* {:rate-limit 40000} {}
+      #(is (= [30300 {:level :ok}] (opened % {} 30303)))))
+  (testing "ILW off"
+    (with-board* {} {:ilw-enabled? false}
+      #(is (= ["ILW is off on this board: turn on ILW-UDP in its web page (Protocols) and restart it" {}]
+              (refusal % {} 30000)))))
+  (testing "another ILW port"
+    (with-board* {} {:ilw-port 45458}
+      #(is (= ["The board listens for ILW on port 45458" {}] (refusal % {} 30000)))))
+  (testing "busy: SD playback, the test pattern"
+    (with-board* {} {:ilda-running? true}
+      #(is (= {:busy? true :holder "the board's SD player"} (second (refusal % {} 30000)))))
+    (with-board* {} {:test-running? true}
+      #(is (= {:busy? true :holder "the board's test pattern"} (second (refusal % {} 30000))))))
+  (testing "no answer: streams at the projector's rate, within the host's STUCK_MS"
+    (with-board* {} {:hang-ms 1500}
+      (fn [b]
+        (let [t0 (System/nanoTime)
+              result (opened b {} 30000)]
+          (is (< (/ (- (System/nanoTime) t0) 1e6) 1000))
+          (is (= [30000 {:level :warning :message "The board's web page didn't answer: its rate limit wasn't checked"}]
+                 result))))))
+  (testing "an HTTP error counts as no answer"
+    (with-board* {} {:down? true}
+      #(is (= :warning (:level (second (opened % {} 30000)))))))
+  (testing "older firmware without rate_limit"
+    (with-board* {} {:omit-rate-limit? true}
+      #(is (= [30000 {:level :warning :message "This firmware doesn't report its rate limit"}]
+              (opened % {} 30000)))))
+  (testing ":web-api? false: no request at all"
+    (with-board* {} {}
+      (fn [b]
+        (is (= [30000 {:level :ok}] (opened b {:web-api? false} 30000)))
+        (is (nil? (:requests @(:web b))))))))
+
+(deftest monitor-table-test
+  (let [obs (fn [board m sent poll] (board-api/observe board m sent poll))]
+    (testing "accepted went up"
+      (is (= [{:accepted-pts 2000} {:accepted 2000 :sent 900 :misses 0 :stuck 0}]
+             (obs {} {:accepted 1000 :sent 0} 900 {:stream_ilw_samples 2000}))))
+    (testing "accepted didn't move while the driver sent: once is nothing, twice is the error"
+      (let [[b1 m1] (obs {} {:accepted 1000 :sent 0} 900 {:stream_ilw_samples 1000})
+            [b2 _] (obs b1 m1 1800 {:stream_ilw_samples 1000})]
+        (is (nil? (:error b1)))
+        (is (= board-api/not-taking (:error b2)))
+        (testing "and it clears once points are taken again"
+          (is (nil? (:error (first (obs b2 {:accepted 1000 :sent 1800} 2700 {:stream_ilw_samples 1900}))))))))
+    (testing "nothing sent, nothing taken: fine"
+      (is (nil? (:error (first (obs {} {:accepted 1000 :sent 900 :stuck 5} 900 {:stream_ilw_samples 1000}))))))
+    (testing "the counters went back: the board restarted"
+      (is (= "The board restarted"
+             (:reopen-reason (first (obs {} {:accepted 50000 :sent 0} 900 {:stream_ilw_samples 12}))))))
+    (testing "three misses: no answer"
+      (let [[b m] (obs {} {} 0 nil)
+            [b m] (obs b m 0 nil)
+            [b3 m] (obs b m 0 nil)]
+        (is (nil? (:web-api b)))
+        (is (= "no answer" (:web-api b3)))
+        (is (nil? (:web-api (first (obs b3 m 0 {:stream_ilw_samples 1})))))))
+    (testing "no counter in the reply: unchanged"
+      (is (= {:x 1} (first (obs {:x 1} {:accepted 5} 9 {:product "ILDAWaveX16 V2"})))))))
+
+(defn- stream! [s ms frame]
+  (let [end (+ (System/currentTimeMillis) ms)]
+    (while (< (System/currentTimeMillis) end)
+      (driver/send-frame! s frame)
+      (Thread/sleep 16))))
+
+(def ^:private frame (vec (cons [0 0 0 0 0] (repeat 300 [0.2 0.2 1 1 1]))))
+
+(deftest monitor-sees-stop-and-restart-test
+  (with-board* {} {}
+    (fn [b]
+      (let [s (open! b {:monitor-ms 150} 30000)]
+        (try
+          (stream! s 400 frame)
+          (is (= :ok (:level (driver/status s))))
+          (is (pos? (get-in (driver/status s) [:info :accepted-pts])))
+          (testing "IW-5: the board's own Stop shows as an error, and holds"
+            (fake/send! b (byte-array (map unchecked-byte [0x49 3 0])))
+            (stream! s 600 frame)
+            (is (= (select-keys board-api/not-taking [:level :message])
+                   (select-keys (driver/status s) [:level :message])))
+            (is (false? (:enabled? (fake/snapshot b)))))
+          (testing "a restart: the next send asks the host to reopen"
+            (fake/reset-board! b)
+            (swap! (:state b) assoc :accepted 0)
+            (let [e (try (stream! s 600 frame) nil (catch clojure.lang.ExceptionInfo e e))]
+              (is (= ["The board restarted" {:reopen? true}] [(ex-message e) (ex-data e)]))))
+          (finally (driver/close! s)))))))
+
+(defn- monitor-threads []
+  (filter #(.startsWith (.getName ^Thread %) "ildawave-ilw-monitor-") (keys (Thread/getAllStackTraces))))
+
+(deftest monitor-stops-with-close-test
+  (with-board* {} {}
+    (fn [b]
+      (let [s (open! b {:monitor-ms 50} 30000)]
+        (driver/send-frame! s frame)
+        (swap! (:web b) assoc :hang-ms 250)
+        (Thread/sleep 120)
+        (is (seq (monitor-threads)))
+        (let [t0 (System/nanoTime)]
+          (driver/close! s)
+          (is (< (/ (- (System/nanoTime) t0) 1e6) 500) "within CLOSE_MS"))
+        (Thread/sleep 400)
+        (is (empty? (filter #(.isAlive ^Thread %) (monitor-threads))))))))
