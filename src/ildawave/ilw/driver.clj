@@ -11,6 +11,7 @@
    dark (host C-1). A frame never goes out cut short."
   (:require [clojure.string :as str]
             [ildawave.ilw.board-api :as board-api]
+            [ildawave.ilw.discovery :as discovery]
             [ildawave.ilw.pacing :as pacing]
             [ildawave.ilw.wire :as wire]
             [laser-show.output.api :as api])
@@ -320,8 +321,7 @@
     (str "ILW " host ":" port)))
 
 (defn make-driver
-  "The driver map, with open (and optional discover) given, so the web API
-   and discovery namespaces can add theirs."
+  "The driver map around open and an optional discover."
   [{:keys [open discover]}]
   (cond-> {:id :ildawave/ilw
            :name "ILDAWaveX16 ILW (UDP)"
@@ -339,4 +339,5 @@
     discover (assoc :discover discover)))
 
 (def driver
-  (make-driver {:open (fn [config ctx] (open config ctx))}))
+  (make-driver {:open (fn [config ctx] (open config ctx))
+                :discover (fn [opts] (discovery/discover opts))}))

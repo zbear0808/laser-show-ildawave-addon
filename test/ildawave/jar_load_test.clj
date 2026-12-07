@@ -65,7 +65,8 @@
         (testing "the code comes from the jar's own loader"
           (is (= "java.net.URLClassLoader" (:loader result))))
         (is (= "ILW 10.0.0.9:45457" (:describe result)))
-        (is (= {:name "ILDAWaveX16 ILW (UDP)" :short-name "ILW" :transport :network :addon :ildawave/addon}
-               (select-keys (:descriptor result) [:name :short-name :transport :addon]))))
+        (is (= {:name "ILDAWaveX16 ILW (UDP)" :short-name "ILW" :transport :network :addon :ildawave/addon
+                :discover? true}
+               (select-keys (:descriptor result) [:name :short-name :transport :addon :discover?]))))
       (finally
         (delete-tree work)))))
