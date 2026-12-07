@@ -1,5 +1,5 @@
 (ns ildawave.ilw.driver-test
-  "The driver against the fake board on loopback (01 Part B's rules)."
+  "The driver against the fake board on loopback (docs/ilw-contract.md Part B)."
   (:require [clojure.test :refer [deftest is testing use-fixtures]]
             [ildawave.ilw.driver :as driver]
             [ildawave.ilw.fake-board :as fake]
@@ -163,7 +163,7 @@
       (let [accepted (:accepted (settle))]
         (stream! s 300 (constantly (ramp 500 1.0)))
         (let [{:keys [enabled? configs log] :as st} (settle)]
-          (is (false? enabled?) "IW-5: the board's Stop holds")
+          (is (false? enabled?) "the board's Stop holds (S-7)")
           (is (= 2 configs))
           (is (not-any? #{:output-on} log))
           (is (= accepted (:accepted st)))))

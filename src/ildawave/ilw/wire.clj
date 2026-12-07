@@ -1,7 +1,7 @@
 (ns ildawave.ilw.wire
   "ILW v1's bytes, as the board's firmware reads them (ILDAWaveX16V2
-   firmware/ESP32S3/main/ilw_protocol.c; the host's
-   plans/2026-12-06-ildawave-addon/01 Part A). Pure: no sockets.
+   firmware/ESP32S3/main/ilw_protocol.c; docs/ilw-contract.md Part A).
+   Pure: no sockets.
 
    - config-packet, control-packet: the 7- and 3-byte datagrams;
    - layout: the point record for a format (S-3), for the API's encoder;
@@ -39,7 +39,7 @@
   {:stop 0 :output-on 1 :output-off 2 :clear-buffer 3 :park 4})
 
 (def formats
-  "The two formats the add-on sends (IW-2). Intensity is the brightest
+  "The two formats the add-on sends. Intensity is the brightest
    colour, which the API's encoder writes as 0 on a dark point (E-3)."
   {:xyrgbi16 {:id 3 :colour :u16}
    :xyrgbi8 {:id 6 :colour :u8}})

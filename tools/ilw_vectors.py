@@ -2,8 +2,7 @@
 """Generate test/ildawave/ilw/sender_vectors.edn from the board's own sender.
 
 The ILDAWaveX16V2 repository's tools/ilw_sender.py is the outside oracle for
-the bytes this add-on sends (plans/2026-12-06-ildawave-addon/01 Part C in the
-host repo). This script imports it from a checkout, replaces its socket with
+the bytes this add-on sends (docs/ilw-contract.md Part C). This script imports it from a checkout, replaces its socket with
 one that records, and writes what it sends as EDN.
 
   python3 tools/ilw_vectors.py ../ILDAWaveX16V2 > test/ildawave/ilw/sender_vectors.edn

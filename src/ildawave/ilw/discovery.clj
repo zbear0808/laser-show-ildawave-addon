@@ -1,5 +1,5 @@
 (ns ildawave.ilw.discovery
-  "Scan for ILDAWaveX16 boards (IW-6). ILW has no discovery of its own,
+  "Scan for ILDAWaveX16 boards. ILW has no discovery of its own,
    but the board answers IDN-Hello's scan request, naming itself
    \"ILDAWaveX16\" with its MAC as the unit id (ILDAWaveX16V2
    firmware/ESP32S3/main/idn_protocol.c handle_scan_req), whenever its IDN

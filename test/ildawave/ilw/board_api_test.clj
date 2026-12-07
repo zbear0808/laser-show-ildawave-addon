@@ -1,5 +1,5 @@
 (ns ildawave.ilw.board-api-test
-  "The web API's preflight and monitor (the plan's §7.3 and §7.4), against
+  "The web API's preflight and monitor (docs/ilw-contract.md D.2, D.3), against
    the fake board's web server."
   (:require [clojure.test :refer [deftest is testing]]
             [ildawave.ilw.board-api :as board-api]
@@ -120,7 +120,7 @@
           (stream! s 400 frame)
           (is (= :ok (:level (driver/status s))))
           (is (pos? (get-in (driver/status s) [:info :accepted-pts])))
-          (testing "IW-5: the board's own Stop shows as an error, and holds"
+          (testing "the board's own Stop shows as an error, and holds"
             (fake/send! b (byte-array (map unchecked-byte [0x49 3 0])))
             (stream! s 600 frame)
             (is (= (select-keys board-api/not-taking [:level :message])
