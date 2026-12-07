@@ -1,0 +1,96 @@
+name: Build and test
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Tests against the host's master
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out the add-on
+        uses: actions/checkout@v7
+        with:
+          path: laser-show-ildawave-addon
+          persist-credentials: false
+
+      # The :dev alias reads the host from ../laser-idn-project.
+      - name: Check out the host app
+        uses: actions/checkout@v7
+        with:
+          repository: zbear0808/laser-idn-project
+          ref: master
+          path: laser-idn-project
+          persist-credentials: false
+
+      - name: Set up Java
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      - name: Set up Clojure CLI
+        uses: DeLaGuardo/setup-clojure@13.7.0
+        with:
+          cli: '1.12.7.1681'
+
+      - name: Cache dependencies
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.m2/repository
+            ~/.gitlibs
+          key: deps-${{ hashFiles('laser-show-ildawave-addon/deps.edn', 'laser-idn-project/deps.edn') }}
+
+      - name: Run every test
+        working-directory: laser-show-ildawave-addon
+        run: clojure -M:dev:test
+
+  package:
+    name: Package (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - name: Check out sources
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Java
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      - name: Set up Clojure CLI
+        uses: DeLaGuardo/setup-clojure@13.7.0
+        with:
+          cli: '1.12.7.1681'
+
+      - name: Build the add-on jar
+        run: clojure -Srepro -T:build jar
+
+      - name: Verify the archive and descriptor
+        run: clojure -Srepro -T:build verify-jar
+
+      - name: Upload the add-on jar
+        uses: actions/upload-artifact@v7
+        with:
+          name: ildawave-ilw-jar-${{ runner.os }}
+          path: target/ildawave-ilw-*.jar
+          if-no-files-found: error
+          retention-days: 14

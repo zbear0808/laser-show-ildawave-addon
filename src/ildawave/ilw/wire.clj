@@ -6,8 +6,8 @@
    - config-packet, control-packet: the 7- and 3-byte datagrams;
    - layout: the point record for a format (S-3), for the API's encoder;
    - pps100: the rate on the wire (S-2);
-   - send-points!: a run of points, whole copies of a frame, as POINTS
-     datagrams of at most points-per-packet points each (S-4)."
+   - send-segments!, send-points!: a run of points as POINTS datagrams of
+     at most points-per-packet points each (S-4)."
   (:require [laser-show.output.api :as api])
   (:import [java.nio ByteBuffer]))
 
@@ -96,31 +96,43 @@
   ^ByteBuffer [format points-per-packet]
   (ByteBuffer/allocate (+ HEADER_BYTES (* (long points-per-packet) (point-bytes format)))))
 
-(defn send-points!
-  "Send copies × n points, frame's first n points repeated copies times, as
-   POINTS datagrams of at most points-per-packet points: each one is
+(defn send-segments!
+  "Send a run of points as POINTS datagrams of at most points-per-packet
+   points. segments is a sequence of [frame start end], each the points
+   [start, end) of a frame, sent in order and packed across segment
+   boundaries, so only the last datagram can be short. Each datagram is
    encoded into buf, then (send! buf) is called with buf's position 0 and
-   its limit the datagram's length, then the next. Points flow across copy
-   boundaries, so only the last datagram can be short. Returns the number
-   of datagrams."
-  [send! ^ByteBuffer buf compiled frame n copies points-per-packet]
-  (let [n (long n)
-        points-per-packet (long points-per-packet)
-        total (* n (long copies))]
-    (loop [sent 0, i 0, datagrams 0]
-      (if (>= sent total)
-        datagrams
-        (let [m (min points-per-packet (- total sent))]
-          (.clear buf)
-          (.put buf (unchecked-byte MAGIC))
-          (.put buf (unchecked-byte TYPE_POINTS))
-          (.put buf (unchecked-byte m))
-          (let [i (loop [left m, i i]
-                    (if (zero? left)
-                      i
-                      (let [k (min left (- n i))]
-                        (api/encode-points! compiled buf frame i (+ i k))
-                        (recur (- left k) (let [j (+ i k)] (if (= j n) 0 j))))))]
-            (.flip buf)
-            (send! buf)
-            (recur (+ sent m) (long i) (inc datagrams))))))))
+   its limit the datagram's length, then the next. Returns the number of
+   datagrams."
+  [send! ^ByteBuffer buf compiled segments points-per-packet]
+  (let [ppp (long points-per-packet)
+        start-datagram! (fn []
+                          (.clear buf)
+                          (.put buf (unchecked-byte MAGIC))
+                          (.put buf (unchecked-byte TYPE_POINTS))
+                          (.put buf (unchecked-byte 0)))
+        finish-datagram! (fn [^long m]
+                           (.put buf 2 (unchecked-byte m))
+                           (.flip buf)
+                           (send! buf))]
+    (loop [segments (seq segments), in-datagram 0, datagrams 0]
+      (if-let [[frame start end] (first segments)]
+        (let [start (long start) end (long end)]
+          (if (>= start end)
+            (recur (next segments) in-datagram datagrams)
+            (let [_ (when (zero? in-datagram) (start-datagram!))
+                  k (min (- end start) (- ppp in-datagram))
+                  in-datagram (+ in-datagram k)]
+              (api/encode-points! compiled buf frame start (+ start k))
+              (let [segments (if (= (+ start k) end) (next segments) (cons [frame (+ start k) end] (next segments)))]
+                (if (= in-datagram ppp)
+                  (do (finish-datagram! in-datagram) (recur segments 0 (inc datagrams)))
+                  (recur segments in-datagram datagrams))))))
+        (if (pos? in-datagram)
+          (do (finish-datagram! in-datagram) (inc datagrams))
+          datagrams)))))
+
+(defn send-points!
+  "Send frame's first n points copies times over (send-segments!)."
+  [send! buf compiled frame n copies points-per-packet]
+  (send-segments! send! buf compiled (repeat copies [frame 0 n]) points-per-packet))
