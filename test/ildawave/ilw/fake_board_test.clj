@@ -1,5 +1,5 @@
 (ns ildawave.ilw.fake-board-test
-  "The fake against the firmware's rules (01 Part A), with raw datagrams."
+  "The fake against the firmware's rules (docs/ilw-contract.md Part A), with raw datagrams."
   (:require [clojure.test :refer [deftest is testing use-fixtures]]
             [ildawave.ilw.fake-board :as fake]))
 

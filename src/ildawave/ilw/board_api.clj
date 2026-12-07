@@ -1,5 +1,5 @@
 (ns ildawave.ilw.board-api
-  "The board's web API (HTTP), which ILW itself lacks (IW-4): before a
+  "The board's web API (HTTP), which ILW itself lacks: before a
    session, whether ILW runs, its scanner rate limit and whether the board
    is busy; during one, whether the board takes the points it is sent.
 
@@ -80,7 +80,7 @@
       {:answered? false :problem (str "unreadable reply: " (.getMessage e))})))
 
 (defn check!
-  "Refuse a session the board can't take (the plan's §7.3)."
+  "Refuse a session the board can't take (docs/ilw-contract.md D.2)."
   [{:keys [answered? ilw-active? ilw-port ilda-running? test-running?]} {:keys [port]}]
   (when answered?
     (when (false? ilw-active?)
@@ -118,7 +118,7 @@
    :message "The board isn't taking points (stopped from its web page?). Stop and start this projector to resume"})
 
 (defn observe
-  "The monitor's step (the plan's §7.4), pure: board' from the board atom's
+  "The monitor's step (docs/ilw-contract.md D.3), pure: board' from the board atom's
    value, the monitor's memory m {:accepted :sent :stuck :misses}, the
    points the driver has sent in all, and the poll (a status map, or nil
    for no answer). Returns [board' m']."

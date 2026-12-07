@@ -1,7 +1,7 @@
 (ns ildawave.ilw.driver
   "The :ildawave/ilw output driver: Laser Show's frames to an ILDAWaveX16
-   board over ILW v1 (the host's plans/2026-12-06-ildawave-addon/;
-   01-ilw-contract.md has the rules S-1…S-10 cited here).
+   board over ILW v1 (docs/ilw-contract.md has the rules S-1…S-10 cited
+   here).
 
    ILW wants an unbroken point stream at one fixed rate and never replies,
    while the app hands over a frame per tick. So the session keeps a stream
@@ -143,7 +143,7 @@
 (declare close!)
 
 (defn open
-  "The driver's :open. With :web-api? (IW-4), the board's web API is read
+  "The driver's :open. With :web-api?, the board's web API is read
    first: a board that can't take the session refuses it, the rate is
    lowered to the board's limit, and a monitor watches the session. A
    board whose web API doesn't answer still gets its stream."

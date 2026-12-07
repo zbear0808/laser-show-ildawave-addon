@@ -3,7 +3,7 @@
             [ildawave.ilw.pacing :as pacing]))
 
 (deftest lead-never-below-start-floor-test
-  (testing "the plan's §7.2 table"
+  (testing "docs/ilw-contract.md D.1's table"
     (is (= [4 4 12] (map pacing/prefill-blocks [10000 30000 100000])))
     (is (= [1280 1280 3328] (map pacing/start-floor [10000 30000 100000])))
     (is (= [1280 1800 6000] (map #(pacing/lead-points % 60) [10000 30000 100000]))))

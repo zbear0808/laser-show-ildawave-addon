@@ -1,7 +1,7 @@
 (ns ildawave.ilw.fake-board
   "A loopback stand-in for an ILDAWaveX16 board's ILW server, following its
    firmware (ILDAWaveX16V2 c545ef3, firmware/ESP32S3/main/ilw_protocol.c;
-   the host's plans/2026-12-06-ildawave-addon/01 Part A). An outside fact:
+   docs/ilw-contract.md Part A). An outside fact:
    when the driver and this disagree, check the firmware and change the
    driver, not this.
 
