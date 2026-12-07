@@ -6,7 +6,7 @@ Part A is the firmware's behaviour, read from its source: an outside fact, so a 
 
 `ILW/` is a checkout of [ILDAWaveX16V2](https://github.com/zbear0808/ILDAWaveX16V2) at `c545ef3`; its main file is `ILW/firmware/ESP32S3/main/ilw_protocol.c` (`ilw.c` below). ILW is the board's own protocol, not a standard: `ILW/docs/research/protocols.md:15-35` is its only prose description, and the firmware is the authority where the two differ.
 
-This document began as the host repo's plan `plans/2026-12-06-ildawave-addon/01-ilw-contract.md` (deleted once built; `git log` there has it).
+This document began as the host repo's plan, `plans/2026-12-06-ildawave-addon/01-ilw-contract.md@c9c7ffb8` (`git show c9c7ffb8:plans/2026-12-06-ildawave-addon/01-ilw-contract.md` there).
 
 ## A. What the firmware does (outside facts)
 
