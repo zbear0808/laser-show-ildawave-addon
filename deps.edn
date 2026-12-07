@@ -1,0 +1,25 @@
+{:paths ["src" "resources"]
+
+ ;; Clojure and laser-show are provided by the app at runtime: never bundled.
+ :deps {}
+
+ ;; The host's own dependencies (svglib) come from jitpack.
+ :mvn/repos {"jitpack" {:url "https://jitpack.io"}}
+
+ :aliases
+ {;; The host app, for laser-show.output.api and the add-on loader in tests.
+  :dev
+  {:extra-deps {org.clojure/clojure {:mvn/version "1.12.4"}
+                laser-show/laser-show {:local/root "../laser-idn-project"}}}
+
+  ;; clojure -M:dev:test        run every test
+  ;; clojure -M:dev:test -n ns  one namespace
+  :test
+  {:extra-paths ["test"]
+   :extra-deps {io.github.cognitect-labs/test-runner {:git/tag "v0.5.1" :git/sha "dfb30dd"}}
+   :main-opts ["-m" "cognitect.test-runner"]}
+
+  ;; clojure -T:build jar
+  :build
+  {:deps {io.github.clojure/tools.build {:mvn/version "0.10.6"}}
+   :ns-default build}}}
