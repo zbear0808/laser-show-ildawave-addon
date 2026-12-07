@@ -10,6 +10,7 @@
    to the newest frame only at a frame boundary, where its first point is
    dark (host C-1). A frame never goes out cut short."
   (:require [clojure.string :as str]
+            [ildawave.ilw.board-api :as board-api]
             [ildawave.ilw.pacing :as pacing]
             [ildawave.ilw.wire :as wire]
             [laser-show.output.api :as api])
@@ -138,11 +139,33 @@
         (.close socket)
         (throw t)))))
 
+(declare close!)
+
 (defn open
-  "The driver's :open (UDP only: the web API comes with ildawave.ilw.board-api)."
+  "The driver's :open. With :web-api? (IW-4), the board's web API is read
+   first: a board that can't take the session refuses it, the rate is
+   lowered to the board's limit, and a monitor watches the session. A
+   board whose web API doesn't answer still gets its stream."
   [config ctx]
-  (let [config (check-config config)]
-    (open-session config ctx (wire/pps100 (:scan-rate ctx 30000) nil) nil)))
+  (let [config (check-config config)
+        requested (:scan-rate ctx 30000)
+        unlimited (wire/pps100 requested nil)]
+    (if-not (:web-api? config)
+      (open-session config ctx unlimited nil)
+      (do
+        (cancelled! ctx)
+        (let [web-port (:web-port config 80)
+              pre (board-api/preflight (:host config) web-port)
+              _ (board-api/check! pre config)
+              pps100 (wire/pps100 requested (:rate-limit pre))
+              warn (board-api/warning pre (* 100 unlimited) (* 100 pps100))
+              session (open-session config ctx pps100 (board-api/board-info pre warn))]
+          (try
+            (assoc session :stop-monitor!
+                   (board-api/start-monitor! session web-port (:monitor-ms config board-api/MONITOR_MS)))
+            (catch Throwable t
+              (close! session)
+              (throw t))))))))
 
 (defn- datagram-sender
   "A send! for wire/send-segments!: the session's one packet over buf."
@@ -283,7 +306,8 @@
                       :sent-pts points-sent}
                (:product board) (assoc :board (:product board))
                (:esp-fw board) (assoc :firmware (str (:esp-fw board) "/" (:rp-fw board)))
-               (:accepted-pts board) (assoc :accepted-pts (:accepted-pts board)))
+               (:accepted-pts board) (assoc :accepted-pts (:accepted-pts board))
+               (:web-api board) (assoc :web-api (:web-api board)))
         problem (or (:error board)
                     (when (and (number? fps) (< (long fps) MIN_FPS))
                       {:level :warning :message (str "ILW needs " MIN_FPS " fps or more; this projector runs at " fps)})

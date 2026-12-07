@@ -13,9 +13,16 @@
    the firmware's receive timeout does. Every accepted point is decoded to
    the board's 8 channels (decode_point) and kept.
 
+   With :web? it also serves the board's web API on another loopback port
+   (web-port), shaped as web_server.c writes it, from (:web board), an atom
+   tests edit: {:ilw-enabled? :ilw-port :rate-limit :ilda-running?
+   :test-running? :hang-ms :down? :omit-rate-limit?}. Its stream_ilw_samples
+   is the fake's own count of accepted points.
+
    (start! opts) → board; (port board); @(:state board); (stop! board)."
   (:require [ildawave.ilw.pacing :as pacing])
-  (:import [java.net DatagramPacket DatagramSocket InetAddress SocketTimeoutException]
+  (:import [com.sun.net.httpserver HttpExchange HttpHandler HttpServer]
+           [java.net DatagramPacket DatagramSocket InetAddress InetSocketAddress SocketTimeoutException]
            [java.nio ByteBuffer ByteOrder]))
 
 (set! *warn-on-reflection* true)
@@ -158,13 +165,66 @@
                      3 (handle-control st b n)
                      (update st :ignored inc)))))))))
 
+(defn- json-str [v]
+  (str "\"" (-> (str v) (.replace "\\" "\\\\") (.replace "\"" "\\\"")) "\""))
+
+(defn- protocols-json
+  "/api/protocols/config as web_server.c's protocol_config_get_handler writes it."
+  [{:keys [ilw-enabled? ilw-port]}]
+  (str "{\"sd_ilda_enabled\":true,\"sd_ilda_locked\":true,\"sd_ilda_transport\":\"Local SD\","
+       "\"sd_ilda_ports\":\"None\",\"idn_enabled\":true,\"idn_transport\":\"UDP\",\"idn_udp_port\":7255,"
+       "\"etherdream_enabled\":true,\"etherdream_transport\":\"TCP + UDP\",\"etherdream_tcp_port\":7765,"
+       "\"etherdream_udp_port\":7654,\"ilw_enabled\":true,\"ilw_transport\":\"UDP\",\"ilw_udp_port\":" ilw-port ","
+       "\"reboot_required\":" (if ilw-enabled? "false" "true") ","
+       "\"active\":{\"sd_ilda_enabled\":true,\"idn_enabled\":true,\"etherdream_enabled\":true,"
+       "\"ilw_enabled\":" (if ilw-enabled? "true" "false") "}}"))
+
+(defn- status-json
+  "/api/rp/status as web_server.c's rp_status_get_handler writes it (the
+   keys the driver reads, among others of the same kinds)."
+  [{:keys [rate-limit ilda-running? test-running? omit-rate-limit?]} accepted]
+  (str "{\"product\":\"ILDAWaveX16 V2\",\"esp_fw\":\"0.2.0\",\"rp_fw\":\"0.2.0\","
+       "\"initialized\":true,\"remote_running\":false,\"remote_sample_rate\":30000,"
+       "\"remote_buffer_fill_samples\":0,\"remote_buffer_size_samples\":16384,"
+       (when-not omit-rate-limit? (str "\"rate_limit\":" (or rate-limit 30000) ","))
+       "\"remote_underruns\":0,\"stream_idn_samples\":0,\"stream_ilw_samples\":" accepted ","
+       "\"stream_ilw_dropped\":0,\"test_stream_running\":" (boolean test-running?) ","
+       "\"ilda_running\":" (boolean ilda-running?) ",\"ilda_file\":" (json-str "shows/a \"b\".ild") ","
+       "\"ilda_folder\":false}"))
+
+(defn- start-http! [state web]
+  (let [server (HttpServer/create (InetSocketAddress. (InetAddress/getLoopbackAddress) 0) 0)
+        handler (fn [body-fn]
+                  (reify HttpHandler
+                    (handle [_ ex]
+                      (let [^HttpExchange ex ex
+                            {:keys [hang-ms down?]} @web]
+                        (swap! web update :requests (fnil inc 0))
+                        (when (pos? (long (or hang-ms 0))) (Thread/sleep (long hang-ms)))
+                        (try
+                          (if down?
+                            (.sendResponseHeaders ex 500 -1)
+                            (let [b (.getBytes ^String (body-fn) "UTF-8")]
+                              (.add (.getResponseHeaders ex) "Content-Type" "application/json")
+                              (.sendResponseHeaders ex 200 (alength b))
+                              (with-open [o (.getResponseBody ex)] (.write o b))))
+                          (catch java.io.IOException _ nil)
+                          (finally (.close ex)))))))]
+    (.createContext server "/api/protocols/config" (handler #(protocols-json @web)))
+    (.createContext server "/api/rp/status" (handler #(status-json @web (:accepted @state))))
+    (.setExecutor server (java.util.concurrent.Executors/newCachedThreadPool))
+    (.start server)
+    server))
+
 (defn start!
   "Start a fake board on 127.0.0.1 and an ephemeral UDP port.
    opts: :rate-limit, the board's scanner limit (pts/s)."
   ([] (start! {}))
-  ([{:keys [rate-limit]}]
+  ([{:keys [rate-limit web?]}]
    (let [socket (DatagramSocket. 0 (InetAddress/getLoopbackAddress))
          state (atom (cond-> (initial-state) rate-limit (assoc :rate-limit rate-limit)))
+         web (atom {:ilw-enabled? true :ilw-port (.getLocalPort socket) :rate-limit rate-limit})
+         http (when web? (start-http! state web))
          running (atom true)
          buf (byte-array 4096)
          thread (Thread.
@@ -184,7 +244,9 @@
                  "fake-ilw-board")]
      (.setDaemon thread true)
      (.start thread)
-     {:socket socket :state state :running running :thread thread})))
+     {:socket socket :state state :running running :thread thread :web web :http http})))
+
+(defn web-port ^long [board] (.getPort (.getAddress ^HttpServer (:http board))))
 
 (defn port ^long [board] (.getLocalPort ^DatagramSocket (:socket board)))
 
@@ -201,6 +263,7 @@
 
 (defn stop! [board]
   (reset! (:running board) false)
+  (when-let [^HttpServer http (:http board)] (.stop http 0))
   (.close ^DatagramSocket (:socket board))
   (.join ^Thread (:thread board) 1000))
 
