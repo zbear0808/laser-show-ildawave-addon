@@ -22,8 +22,10 @@
 (def ^:private logger "ildawave.ilw")
 
 (def ^:const TIMEOUT_MS
-  "Connect and read timeouts, each: two preflight GETs stay under the
-   host's STUCK_MS of 1000 (S-10)."
+  "Connect and read timeouts, each (S-10). A board that doesn't answer
+   fails the preflight's first GET within about this long, under the
+   host's STUCK_MS of 1000; one that answers slowly can take a connect and
+   a read timeout for each of the two GETs."
   300)
 
 (def ^:const MONITOR_MS
@@ -31,6 +33,10 @@
   2000)
 
 (def ^:const MAX_BODY 65536)
+
+(def ^:const WEB_PORT
+  "The board's web server (web_server.c)."
+  80)
 
 (defn- url
   "A host the app's config takes, such as my_host, can be one no URI
@@ -43,23 +49,32 @@
 
 (defn get-json
   "GET path from the board's web server at host:port and read the JSON.
-   Throws an IOException when it doesn't answer within timeout-ms."
-  ([host port path] (get-json host port path TIMEOUT_MS))
-  ([host port path timeout-ms]
-   (let [^HttpURLConnection c (.openConnection (url host port path))]
-     (try
-       (.setConnectTimeout c (int timeout-ms))
-       (.setReadTimeout c (int timeout-ms))
-       (.setUseCaches c false)
-       (.setRequestProperty c "Accept" "application/json")
-       (let [code (.getResponseCode c)]
-         (when-not (= 200 code)
-           (throw (IOException. (str "HTTP " code " for " path))))
-         (with-open [^InputStream in (.getInputStream c)]
-           (let [body (.readNBytes in MAX_BODY)]
-             (json/read-str (String. body StandardCharsets/UTF_8)))))
-       (finally
-         (.disconnect c))))))
+   Throws an IOException when it doesn't answer within TIMEOUT_MS, and an
+   ex-info when the reply isn't JSON."
+  [host port path]
+  (let [^HttpURLConnection c (.openConnection (url host port path))]
+    (try
+      (.setConnectTimeout c TIMEOUT_MS)
+      (.setReadTimeout c TIMEOUT_MS)
+      (.setUseCaches c false)
+      (.setRequestProperty c "Accept" "application/json")
+      (let [code (.getResponseCode c)]
+        (when-not (= 200 code)
+          (throw (IOException. (str "HTTP " code " for " path))))
+        (with-open [^InputStream in (.getInputStream c)]
+          (let [body (.readNBytes in MAX_BODY)]
+            (json/read-str (String. body StandardCharsets/UTF_8)))))
+      (finally
+        (.disconnect c)))))
+
+(defn or-no-answer
+  "(f), a get-json or a read over one, or nil when the board doesn't
+   answer or its reply isn't JSON."
+  [f]
+  (try
+    (f)
+    (catch IOException _ nil)
+    (catch clojure.lang.ExceptionInfo _ nil)))
 
 (defn- finite
   "v when it is a finite number, else nil: the reader turns 1e999 into
@@ -142,14 +157,20 @@
   {:level :error
    :message "The board isn't taking points (stopped from its web page?). Stop and start this projector to resume"})
 
+(defn monitor-memory
+  "The monitor's memory before its first poll: the board's count of
+   accepted points (or nil) and the points the driver had sent."
+  [accepted sent]
+  {:accepted accepted :sent sent :stuck 0 :misses 0})
+
 (defn observe
   "The monitor's step (docs/ilw-contract.md D.3), pure: board' from the board atom's
-   value, the monitor's memory m {:accepted :sent :stuck :misses}, the
+   value, the monitor's memory m (monitor-memory), the
    points the driver has sent in all, and the poll (a status map, or nil
    for no answer). Returns [board' m']."
   [board m sent poll]
   (if (nil? poll)
-    (let [misses (inc (long (:misses m 0)))]
+    (let [misses (inc (long (:misses m)))]
       [(cond-> board (>= misses 3) (assoc :web-api "no answer")) (assoc m :misses misses)])
     (let [accepted (finite (:stream_ilw_samples poll))
           {prev :accepted prev-sent :sent stuck :stuck} m
@@ -162,7 +183,7 @@
         [(assoc board :reopen-reason "The board restarted" :accepted-pts accepted) m]
 
         (and prev (= accepted prev) prev-sent (> (long sent) (long prev-sent)))
-        (let [stuck (inc (long (or stuck 0)))]
+        (let [stuck (inc (long stuck))]
           [(cond-> (assoc board :accepted-pts accepted) (>= stuck 2) (assoc :error not-taking))
            (assoc m :stuck stuck)])
 
@@ -176,17 +197,14 @@
   [session web-port interval-ms]
   (let [running (atom true)
         host (:host session)
-        memory (atom {:accepted (:accepted-pts @(:board session))
-                      :sent (:points-sent @(:state session))})
+        memory (atom (monitor-memory (:accepted-pts @(:board session)) (:points-sent @(:state session))))
         thread (Thread.
                 (fn []
                   (try
                     (while @running
                       (Thread/sleep (long interval-ms))
                       (when @running
-                        (let [poll (try (get-json host web-port "/api/rp/status")
-                                        (catch IOException _ nil)
-                                        (catch clojure.lang.ExceptionInfo _ nil))
+                        (let [poll (or-no-answer #(get-json host web-port "/api/rp/status"))
                               sent (:points-sent @(:state session))]
                           (when @running
                             (let [[board m] (observe @(:board session) @memory sent poll)]

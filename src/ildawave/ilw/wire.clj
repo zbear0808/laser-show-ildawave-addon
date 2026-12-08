@@ -107,7 +107,7 @@
    encoded into buf, then (send! buf) is called with buf's position 0 and
    its limit the datagram's length, then the next. Returns the number of
    datagrams."
-  [send! ^ByteBuffer buf compiled segments points-per-packet]
+  [send! ^ByteBuffer buf point-layout segments points-per-packet]
   (let [ppp (long points-per-packet)
         start-datagram! (fn []
                           (.clear buf)
@@ -126,7 +126,7 @@
             (let [_ (when (zero? in-datagram) (start-datagram!))
                   k (min (- end start) (- ppp in-datagram))
                   in-datagram (+ in-datagram k)]
-              (api/encode-points! compiled buf frame start (+ start k))
+              (api/encode-points! point-layout buf frame start (+ start k))
               (let [segments (if (= (+ start k) end) (next segments) (cons [frame (+ start k) end] (next segments)))]
                 (if (= in-datagram ppp)
                   (do (finish-datagram! in-datagram) (recur segments 0 (inc datagrams)))
@@ -137,5 +137,5 @@
 
 (defn send-points!
   "Send frame's first n points copies times over (send-segments!)."
-  [send! buf compiled frame n copies points-per-packet]
-  (send-segments! send! buf compiled (repeat copies [frame 0 n]) points-per-packet))
+  [send! buf point-layout frame n copies points-per-packet]
+  (send-segments! send! buf point-layout (repeat copies [frame 0 n]) points-per-packet))

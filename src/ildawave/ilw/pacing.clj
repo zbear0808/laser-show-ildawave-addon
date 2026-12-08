@@ -39,13 +39,15 @@
   (max (Math/round (/ (* (double rate) (double lead-ms)) 1000.0))
        (start-floor rate)))
 
+(def ^:private empty-queue {:fill 0.0 :at-ns nil})
+
 (defn make
   "A pacer for a stream played at rate pts/s, keeping about lead-ms
    queued."
   [{:keys [rate lead-ms]}]
   {:rate (double rate)
    :lead (lead-points rate lead-ms)
-   :state (atom {:fill 0.0 :at-ns nil})})
+   :state (atom empty-queue)})
 
 (defn- drained [{:keys [rate]} {:keys [fill at-ns] :as st} now-ns]
   (if at-ns
@@ -75,5 +77,5 @@
   "Forget the estimate: the board emptied its queue (a CLEAR, or its own
    100 ms timeout)."
   [pacer]
-  (reset! (:state pacer) {:fill 0.0 :at-ns nil})
+  (reset! (:state pacer) empty-queue)
   nil)

@@ -84,31 +84,32 @@
         (is (nil? (:requests @(:web b))))))))
 
 (deftest monitor-table-test
-  (let [obs (fn [board m sent poll] (board-api/observe board m sent poll))]
+  (let [obs (fn [board m sent poll] (board-api/observe board m sent poll))
+        memory board-api/monitor-memory]
     (testing "accepted went up"
       (is (= [{:accepted-pts 2000} {:accepted 2000 :sent 900 :misses 0 :stuck 0}]
-             (obs {} {:accepted 1000 :sent 0} 900 {:stream_ilw_samples 2000}))))
+             (obs {} (memory 1000 0) 900 {:stream_ilw_samples 2000}))))
     (testing "accepted didn't move while the driver sent: once is nothing, twice is the error"
-      (let [[b1 m1] (obs {} {:accepted 1000 :sent 0} 900 {:stream_ilw_samples 1000})
+      (let [[b1 m1] (obs {} (memory 1000 0) 900 {:stream_ilw_samples 1000})
             [b2 _] (obs b1 m1 1800 {:stream_ilw_samples 1000})]
         (is (nil? (:error b1)))
         (is (= board-api/not-taking (:error b2)))
         (testing "and it clears once points are taken again"
-          (is (nil? (:error (first (obs b2 {:accepted 1000 :sent 1800} 2700 {:stream_ilw_samples 1900}))))))))
+          (is (nil? (:error (first (obs b2 (memory 1000 1800) 2700 {:stream_ilw_samples 1900}))))))))
     (testing "nothing sent, nothing taken: fine"
-      (is (nil? (:error (first (obs {} {:accepted 1000 :sent 900 :stuck 5} 900 {:stream_ilw_samples 1000}))))))
+      (is (nil? (:error (first (obs {} (assoc (memory 1000 900) :stuck 5) 900 {:stream_ilw_samples 1000}))))))
     (testing "the counters went back: the board restarted"
       (is (= "The board restarted"
-             (:reopen-reason (first (obs {} {:accepted 50000 :sent 0} 900 {:stream_ilw_samples 12}))))))
+             (:reopen-reason (first (obs {} (memory 50000 0) 900 {:stream_ilw_samples 12}))))))
     (testing "three misses: no answer"
-      (let [[b m] (obs {} {} 0 nil)
+      (let [[b m] (obs {} (memory nil 0) 0 nil)
             [b m] (obs b m 0 nil)
             [b3 m] (obs b m 0 nil)]
         (is (nil? (:web-api b)))
         (is (= "no answer" (:web-api b3)))
         (is (nil? (:web-api (first (obs b3 m 0 {:stream_ilw_samples 1})))))))
     (testing "no counter in the reply: unchanged"
-      (is (= {:x 1} (first (obs {:x 1} {:accepted 5} 9 {:product "ILDAWaveX16 V2"})))))))
+      (is (= {:x 1} (first (obs {:x 1} (memory 5 0) 9 {:product "ILDAWaveX16 V2"})))))))
 
 (defn- stream! [s ms frame]
   (let [end (+ (System/currentTimeMillis) ms)]

@@ -26,6 +26,9 @@
 (def ^:const SCAN_RESPONSE_BYTES
   "The 4-byte header and the 40-byte idn_scan_resp_t."
   44)
+(def ^:const HOST_NAME_OFFSET
+  "idn_scan_resp_t's 20-byte host name, to the reply's end."
+  24)
 
 (def ^:const LISTEN_MS
   "How long to collect replies: a board on the LAN answers in milliseconds."
@@ -47,8 +50,9 @@
     (when (and (>= n SCAN_RESPONSE_BYTES) (= CMD_SCAN_RESPONSE (bit-and (aget data 0) 0xFF)))
       (let [unit-len (bit-and (aget data 8) 0xFF)
             category (bit-and (aget data 9) 0xFF)
-            name-end (or (first (filter #(zero? (aget data (int %))) (range 24 44))) 44)
-            host-name (String. data 24 (int (- (long name-end) 24)) StandardCharsets/US_ASCII)]
+            name-end (or (first (filter #(zero? (aget data (int %))) (range HOST_NAME_OFFSET SCAN_RESPONSE_BYTES)))
+                         SCAN_RESPONSE_BYTES)
+            host-name (String. data HOST_NAME_OFFSET (int (- (long name-end) HOST_NAME_OFFSET)) StandardCharsets/US_ASCII)]
         (when (and (= 7 unit-len) (= 1 category))
           {:mac (str/join ":" (map #(format "%02X" (bit-and (long (aget data (int %))) 0xFF)) (range 10 16)))
            :host-name host-name})))))
@@ -96,10 +100,7 @@
   "What the board's web API says of its ILW (board-api/protocols), or nil
    when it doesn't answer (its ILW may still work)."
   [address web-port]
-  (try
-    (board-api/protocols address web-port)
-    (catch IOException _ nil)
-    (catch clojure.lang.ExceptionInfo _ nil)))
+  (board-api/or-no-answer #(board-api/protocols address web-port)))
 
 (defn- device
   "The board's card. Its port is the one its web API names, else ILW's
@@ -112,15 +113,19 @@
               :driver-config {:host address
                               :port (or (:ilw-port ilw) wire/DEFAULT_PORT)}}]})
 
+(def ^:private ports
+  "Where a board answers: tests give opts ports of their fakes."
+  {:idn-port IDN_HELLO_PORT :web-port board-api/WEB_PORT})
+
 (defn discover
-  "The driver's :discover. opts as the host gives them; :idn-port and
-   :web-port are for tests."
-  [{:keys [timeout-ms idn-port web-port] :or {timeout-ms 3000} :as opts}]
-  (let [start (System/nanoTime)
+  "The driver's :discover. opts as the host gives them, with :timeout-ms;
+   :idn-port and :web-port are for tests."
+  [opts]
+  (let [{:keys [timeout-ms idn-port web-port] :as opts} (merge ports opts)
+        start (System/nanoTime)
         listen-ms (max 100 (min LISTEN_MS (- (long timeout-ms) (* 2 board-api/TIMEOUT_MS))))
-        boards (vals (collect! (targets opts) (or idn-port IDN_HELLO_PORT)
-                               (+ start (* listen-ms 1000000))))
-        checks (mapv (fn [b] [b (future (ilw-of (:address b) (or web-port 80)))]) boards)]
+        boards (vals (collect! (targets opts) idn-port (+ start (* listen-ms 1000000))))
+        checks (mapv (fn [b] [b (future (ilw-of (:address b) web-port))]) boards)]
     (vec (keep (fn [[b check]]
                  (let [ilw (try (.get ^java.util.concurrent.Future check
                                       (+ board-api/TIMEOUT_MS 100) TimeUnit/MILLISECONDS)
