@@ -155,3 +155,8 @@
           (is (< (/ (- (System/nanoTime) t0) 1e6) 500) "within CLOSE_MS"))
         (Thread/sleep 400)
         (is (empty? (filter #(.isAlive ^Thread %) (monitor-threads))))))))
+
+(deftest a-host-no-url-can-hold-is-no-answer-test
+  (testing "the preflight never throws for a web page it can't reach (D.2)"
+    (is (= {:answered? false :problem "No URL for the host my_host"}
+           (board-api/preflight "my_host" 80)))))

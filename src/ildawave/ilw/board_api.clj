@@ -14,7 +14,7 @@
   (:require [ildawave.ilw.json :as json]
             [laser-show.output.api :as api])
   (:import [java.io IOException InputStream]
-           [java.net HttpURLConnection URI]
+           [java.net HttpURLConnection URI URISyntaxException URL]
            [java.nio.charset StandardCharsets]))
 
 (set! *warn-on-reflection* true)
@@ -32,15 +32,21 @@
 
 (def ^:const MAX_BODY 65536)
 
-(defn- url ^String [host port path]
-  (str (URI. "http" nil host (int port) path nil nil)))
+(defn- url
+  "A host the app's config takes, such as my_host, can be one no URI
+   holds: that is a web page the add-on can't reach, so an IOException."
+  ^URL [host port path]
+  (try
+    (.toURL (URI. "http" nil host (int port) path nil nil))
+    (catch URISyntaxException _
+      (throw (IOException. (str "No URL for the host " host))))))
 
 (defn get-json
   "GET path from the board's web server at host:port and read the JSON.
    Throws an IOException when it doesn't answer within timeout-ms."
   ([host port path] (get-json host port path TIMEOUT_MS))
   ([host port path timeout-ms]
-   (let [^HttpURLConnection c (.openConnection (.toURL (URI. (url host port path))))]
+   (let [^HttpURLConnection c (.openConnection (url host port path))]
      (try
        (.setConnectTimeout c (int timeout-ms))
        (.setReadTimeout c (int timeout-ms))
