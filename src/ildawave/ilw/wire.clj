@@ -51,11 +51,14 @@
                                   :fields [[:x :s16] [:y :s16]
                                            [:r colour] [:g colour] [:b colour] [:i colour]]})])))
 
+(defn- known [m format]
+  (or (m format)
+      (throw (ex-info (str "Unknown ILW point format " (pr-str format)) {:format format}))))
+
 (defn layout
   "The compiled point layout for format (:xyrgbi16 or :xyrgbi8)."
   [format]
-  (or (compiled format)
-      (throw (ex-info (str "Unknown ILW point format " (pr-str format)) {:format format}))))
+  (known compiled format))
 
 (defn point-bytes
   "Bytes a point takes in format."
@@ -68,7 +71,7 @@
   (^bytes [format pps100]
    (config-packet format pps100 (bit-or FLAG_OUTPUT_ENABLE FLAG_CLEAR_BUFFER FLAG_APPLY_DEFAULTS)))
   (^bytes [format ^long pps100 ^long flags]
-   (let [id (long (:id (formats format)))]
+   (let [id (long (:id (known formats format)))]
      (when-not (<= 1 pps100 0xFFFF)
        (throw (ex-info (str "ILW rate must be 1–65535 hundreds, not " pps100) {:pps100 pps100})))
      (byte-array (map unchecked-byte
