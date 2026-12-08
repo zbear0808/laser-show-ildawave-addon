@@ -1,6 +1,6 @@
 # Agent skills and a deslop of the whole tree: as built
 
-**Status:** Done (2026-12-08), branch `agent-skills/deslop` from `main` at `a0ce704`. Not merged or pushed.
+**Status:** Done (2026-12-08), branch `agent-skills/deslop` from `main` at `a0ce704`. Pushed to `origin/agent-skills/deslop`; not merged.
 
 The five agent skills the Pangolin add-on has, rewritten for this add-on, then the `deslop` skill's Remove list applied to all of `src/` and `test/`: four bugs fixed with a failing test first, the mechanical hits swept with no behaviour change, the judgement items and owner questions listed below.
 
@@ -83,6 +83,9 @@ The comments the tree has (`driver.clj`'s two in `send-frame!`, `build.clj`'s al
 | `fake_board.clj:203` | `(or hang-ms 0)` | A fake's knob |
 
 ## Owner questions
+
+The owner declined all five (2026-12-08): the behaviours stay as they are. Kept here as the record.
+
 
 1. **`stream_ilw_samples` wraps.** It is a `uint32_t` (ILDAWaveX16V2 `protocol_stream_stats.h:16`), counting every ILW point since boot, so it wraps after 2^32 points: about 39.8 hours of ILW at 30,000 pts/s, 11.9 at 100,000. D.3 reads any decrease as "The board restarted" (`board_api.clj:182`), so a wrap reopens the session, which sends CONFIG again (and may write flash, A.2 step 3). Treat a decrease from near 2^32 as a wrap? It changes D.3.
 2. **`TIMEOUT_MS` (300).** A board that doesn't answer fails the first GET in about 300 ms, but two slow answers can take a connect and a read timeout each: up to 1.2 s in `:open`, past the host's `STUCK_MS` (1,000), where S-10 and the old docstring said the GETs stay under it. Accept it, lower the timeout, or give both GETs one deadline?

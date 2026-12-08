@@ -37,7 +37,7 @@ These look like slop, but this add-on requires them:
 - Catches that turn a board's silence into data: `preflight`'s `{:answered? false}`, the monitor's nil poll, discovery's nil `ilw-of`. A board whose web page doesn't answer still streams (D.2).
 - Sends in pairs: two CONFIGs (S-1, S-7), two CLEARs (S-6), two STOPs (S-8), for UDP loss.
 - A comment or docstring citing a fact from outside: a firmware file and function (`ilw_protocol.c safety_check`), a constant (`ILW_BLANK_TIMEOUT_US`), an offset, a JSON key the board writes, a section of `docs/ilw-contract.md`.
-- The fake board's own decoding and state, written apart from `wire.clj` and `pacing.clj` on purpose: it checks them.
+- The fake board's own decoding and state, written apart from `wire.clj` on purpose: it checks it. Its start rule is not apart: it reads the add-on's `pacing/prefill-blocks` and `pacing/BLOCK` (`fake_board.clj` `handle-config`, `handle-points`), so a review may flag that; changing it is a fake-rule change, the owner's call.
 - `or` as a real fallback chain, where the value may come from more than one source. Name the chain in the docstring of the public fn it serves.
 
 ## Then

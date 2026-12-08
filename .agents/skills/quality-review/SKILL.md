@@ -35,7 +35,7 @@ done
 
 ## Don't flag
 
-The deslop skill's **Keep** list: type hints, `ByteBuffer`s and index loops, bounded waits, `close!`'s order, the catches that turn silence into data, the sends in pairs, firmware citations, the fake board written apart from the add-on. Also leave alone:
+The deslop skill's **Keep** list: type hints, `ByteBuffer`s and index loops, bounded waits, `close!`'s order, the catches that turn silence into data, the sends in pairs, firmware citations, the fake board's decoding written apart from `wire.clj`. Its start rule reads the add-on's `pacing/prefill-blocks` and `pacing/BLOCK`, so W-5's tests check pacing against itself: that may be flagged, as an owner question. Also leave alone:
 - the byte-level layout of `wire.clj` and the IDN-Hello offsets in `discovery.clj`, which follow the firmware, not Clojure taste;
 - `json.clj` existing at all: an add-on may not bundle a JSON library (AGENTS.md Rules);
 - the S-rules and the D tables of `docs/ilw-contract.md`: a finding against one is an owner question.

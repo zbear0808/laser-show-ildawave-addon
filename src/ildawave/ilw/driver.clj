@@ -50,8 +50,15 @@
   "Dark points at the centre, for the stream while the show is dark (S-6)."
   (vec (repeat pacing/BLOCK [0.0 0.0 0.0 0.0 0.0])))
 
-(def ^:const MIN_LEAD_MS 20)
-(def ^:const MAX_LEAD_MS 250)
+(def ^:const MIN_LEAD_MS
+  "The smallest buffer lead a projector may ask for; pacing raises any lead
+   to the board's start floor (W-5)."
+  20)
+
+(def ^:const MAX_LEAD_MS
+  "The largest buffer lead a projector may ask for: latency against
+   smoothness."
+  250)
 
 (def defaults
   "Every setting's default, merged in check-config. :web-port and

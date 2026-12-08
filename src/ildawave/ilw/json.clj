@@ -21,9 +21,8 @@
 (declare read-value)
 
 (defn- read-hex4
-  "The code unit of \\uXXXX's four hex digits at i, or -1 when any isn't one
-   or the text ends: Integer/parseInt would take a sign and throw outside
-   ex-info."
+  "The code unit of \\uXXXX's four hex digits at i, or -1 when any isn't a
+   hex digit or the text ends first."
   ^long [^String s ^long i]
   (if (> (+ i 4) (.length s))
     -1
