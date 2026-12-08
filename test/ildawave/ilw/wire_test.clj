@@ -21,10 +21,10 @@
   [format frame n copies ppp]
   (let [out (atom [])
         buf (wire/datagram-buffer format ppp)
-        count (wire/send-points! (fn [^ByteBuffer b]
-                                   (swap! out conj (bytes->hex (Arrays/copyOfRange (.array b) 0 (.limit b)))))
-                                 buf (wire/layout format) frame n copies ppp)]
-    (is (= count (clojure.core/count @out)))
+        sent (wire/send-points! (fn [^ByteBuffer b]
+                                  (swap! out conj (bytes->hex (Arrays/copyOfRange (.array b) 0 (.limit b)))))
+                                buf (wire/layout format) frame n copies ppp)]
+    (is (= sent (count @out)))
     @out))
 
 (deftest config-packet-matches-sender-test
@@ -80,3 +80,7 @@
   (is (= 2000 (wire/pps100 500000 nil)))
   (is (= 1 (wire/pps100 10 nil)))
   (is (thrown? clojure.lang.ExceptionInfo (wire/layout :xyrgb16))))
+
+(deftest an-unknown-format-is-refused-alike-test
+  (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Unknown ILW point format :xyrgb16" (wire/layout :xyrgb16)))
+  (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Unknown ILW point format :xyrgb16" (wire/config-packet :xyrgb16 300))))

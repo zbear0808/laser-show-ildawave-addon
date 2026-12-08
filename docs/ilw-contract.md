@@ -163,10 +163,11 @@ Each send sends `ceil(lead − estimated fill)` points (none when the queue is t
 | ILW on, limit 25,000, projector 30,000 | CONFIG at 250; `:warning` "Scan rate lowered to 25000, the board's limit" |
 | `active.ilw_enabled` false | throws "ILW is off on this board: turn on ILW-UDP in its web page (Protocols) and restart it" |
 | `ilw_udp_port` other than the projector's | throws "The board listens for ILW on port 45458" |
+| `ilw_udp_port` not a whole number 1–65535 | counts as no port: no refusal for it |
 | `ilda_running` true | throws, `{:busy? true :holder "the board's SD player"}` |
 | `test_stream_running` true | throws, `{:busy? true :holder "the board's test pattern"}` |
-| no answer within 300 ms, or an HTTP error | CONFIG at the projector's rate; `:warning` "The board's web page didn't answer: its rate limit wasn't checked" |
-| no `rate_limit` key (older firmware) | CONFIG at the projector's rate; `:warning` "This firmware doesn't report its rate limit" |
+| no answer within 300 ms, an HTTP error, or a host name no URI can hold | CONFIG at the projector's rate; `:warning` "The board's web page didn't answer: its rate limit wasn't checked" |
+| no `rate_limit` key (older firmware), or one that isn't a finite number | CONFIG at the projector's rate; `:warning` "This firmware doesn't report its rate limit" |
 | `:web-api? false` | CONFIG at the projector's rate; `:ok`; no request, no monitor |
 
 ### D.3 The monitor (`board-api-test/monitor-table-test`), every 2 s
@@ -190,7 +191,7 @@ To every `:broadcast-addresses` entry and the `:broadcast-address`, UDP 7255: `1
   :outputs [{:output-id 0 :name "ILW" :driver-config {:host "192.168.1.50" :port 45457}}]}]
 ```
 
-Another unit's reply is left out; so is a board whose web API says ILW is off; a board whose web API doesn't answer is listed on port 45457. Replies are collected for up to 1 s.
+Another unit's reply is left out; so is a board whose web API says ILW is off; a board whose web API doesn't answer, or whose `ilw_udp_port` isn't a whole number 1–65535, is listed on port 45457. These are the add-on's rules for what the board's reply means, read by `board-api/protocols` for both Scan and `:open` (D.2). Replies are collected for up to 1 s.
 
 ## E. Known limits
 

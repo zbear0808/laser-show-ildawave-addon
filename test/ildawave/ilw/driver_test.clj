@@ -3,6 +3,7 @@
   (:require [clojure.test :refer [deftest is testing use-fixtures]]
             [ildawave.ilw.driver :as driver]
             [ildawave.ilw.fake-board :as fake]
+            [ildawave.ilw.test-support :refer [board-stop! ctx elapsed-ms stream!]]
             [laser-show.output.api :as api])
   (:import [java.util.concurrent.locks ReentrantLock]))
 
@@ -12,27 +13,12 @@
                       (let [b (fake/start!)]
                         (try (binding [*board* b] (t)) (finally (fake/stop! b))))))
 
-(defn- ctx
-  ([] (ctx 30000))
-  ([rate] {:id :p1 :scan-rate rate :fps 60 :cancelled? (constantly false)}))
-
 (defn- open!
   ([] (open! {} (ctx)))
   ([config c]
    (driver/open (merge {:host "127.0.0.1" :port (fake/port *board*) :web-api? false} config) c)))
 
 (defn- settle [] (Thread/sleep 40) (fake/snapshot *board*))
-
-(defn- stream!
-  "Call send-frame! about every 16 ms for ms, with (frame-of i) for the
-   i-th call."
-  [session ms frame-of]
-  (let [end (+ (System/currentTimeMillis) ms)]
-    (loop [i 0]
-      (when (< (System/currentTimeMillis) end)
-        (driver/send-frame! session (frame-of i))
-        (Thread/sleep 16)
-        (recur (inc i))))))
 
 (defn- ramp
   "A frame of n points, dark first, whose x says which point it is."
@@ -159,7 +145,7 @@
   (let [s (open!)]
     (try
       (stream! s 100 (constantly (ramp 500 1.0)))
-      (fake/send! *board* (byte-array (map unchecked-byte [0x49 3 0])))
+      (board-stop! *board*)
       (let [accepted (:accepted (settle))]
         (stream! s 300 (constantly (ramp 500 1.0)))
         (let [{:keys [enabled? configs log] :as st} (settle)]
@@ -206,7 +192,7 @@
     @held
     (let [t0 (System/nanoTime)]
       (driver/close! s)
-      (is (< (/ (- (System/nanoTime) t0) 1e6) 500) "C-4: within CLOSE_MS"))
+      (is (< (elapsed-ms t0) 500) "C-4: within CLOSE_MS"))
     (is (.isClosed ^java.net.DatagramSocket (:socket s)))
     (is (= [:stop :stop] (take-last 2 (:log (settle)))) "the STOPs come from a socket of its own")
     (deliver release true)

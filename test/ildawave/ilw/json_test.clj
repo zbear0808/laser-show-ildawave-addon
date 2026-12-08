@@ -14,5 +14,6 @@
   (testing "a uint32 counter stays a long"
     (is (= {:stream_ilw_samples 4294967295} (json/read-str "{\"stream_ilw_samples\":4294967295}"))))
   (testing "not JSON"
-    (doseq [bad ["" "{" "{\"a\":}" "{\"a\":1,}" "[1 2]" "{\"a\":1} x" "tru" "\"abc" "<html>"]]
+    (doseq [bad ["" "{" "{\"a\":}" "{\"a\":1,}" "[1 2]" "{\"a\":1} x" "tru" "\"abc" "<html>"
+                 "\"\\u00zz\"" "\"\\u+041\"" "\"\\u 041\""]]
       (is (thrown? clojure.lang.ExceptionInfo (json/read-str bad)) bad))))

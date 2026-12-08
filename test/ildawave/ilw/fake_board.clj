@@ -126,7 +126,7 @@
     (update st :ignored inc)
     (let [c (u8 b 2)
           st (update st :controls conj c)]
-      (case (long c)
+      (case c
         (0 2 4) (-> st force-stop (assoc :enabled? false))
         1 (cond-> st (:configured? st) (assoc :enabled? true :timeout-blanked? false))
         3 (force-stop st)
@@ -153,13 +153,13 @@
                (if (or (< (long n) 2) (not= 0x49 (u8 b 0)))
                  (update st :ignored inc)
                  (let [type (u8 b 1)
-                       st (update st :log conj (case (long type)
+                       st (update st :log conj (case type
                                                  1 :config
                                                  2 :points
                                                  3 ({0 :stop 1 :output-on 2 :output-off 3 :clear-buffer 4 :park}
                                                     (when (>= (long n) 3) (u8 b 2)) :control)
                                                  :unknown))]
-                   (case (long type)
+                   (case type
                      1 (handle-config st b n now)
                      2 (handle-points st b n now)
                      3 (handle-control st b n)
@@ -218,7 +218,8 @@
 
 (defn start!
   "Start a fake board on 127.0.0.1 and an ephemeral UDP port.
-   opts: :rate-limit, the board's scanner limit (pts/s)."
+   opts: :rate-limit, the board's scanner limit (pts/s); :web?, serve the
+   web API too (web-port)."
   ([] (start! {}))
   ([{:keys [rate-limit web?]}]
    (let [socket (DatagramSocket. 0 (InetAddress/getLoopbackAddress))

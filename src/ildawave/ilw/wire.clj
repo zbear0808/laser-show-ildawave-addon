@@ -51,11 +51,14 @@
                                   :fields [[:x :s16] [:y :s16]
                                            [:r colour] [:g colour] [:b colour] [:i colour]]})])))
 
+(defn- known [m format]
+  (or (m format)
+      (throw (ex-info (str "Unknown ILW point format " (pr-str format)) {:format format}))))
+
 (defn layout
   "The compiled point layout for format (:xyrgbi16 or :xyrgbi8)."
   [format]
-  (or (compiled format)
-      (throw (ex-info (str "Unknown ILW point format " (pr-str format)) {:format format}))))
+  (known compiled format))
 
 (defn point-bytes
   "Bytes a point takes in format."
@@ -68,7 +71,7 @@
   (^bytes [format pps100]
    (config-packet format pps100 (bit-or FLAG_OUTPUT_ENABLE FLAG_CLEAR_BUFFER FLAG_APPLY_DEFAULTS)))
   (^bytes [format ^long pps100 ^long flags]
-   (let [id (long (:id (formats format)))]
+   (let [id (long (:id (known formats format)))]
      (when-not (<= 1 pps100 0xFFFF)
        (throw (ex-info (str "ILW rate must be 1–65535 hundreds, not " pps100) {:pps100 pps100})))
      (byte-array (map unchecked-byte
@@ -104,7 +107,7 @@
    encoded into buf, then (send! buf) is called with buf's position 0 and
    its limit the datagram's length, then the next. Returns the number of
    datagrams."
-  [send! ^ByteBuffer buf compiled segments points-per-packet]
+  [send! ^ByteBuffer buf point-layout segments points-per-packet]
   (let [ppp (long points-per-packet)
         start-datagram! (fn []
                           (.clear buf)
@@ -123,7 +126,7 @@
             (let [_ (when (zero? in-datagram) (start-datagram!))
                   k (min (- end start) (- ppp in-datagram))
                   in-datagram (+ in-datagram k)]
-              (api/encode-points! compiled buf frame start (+ start k))
+              (api/encode-points! point-layout buf frame start (+ start k))
               (let [segments (if (= (+ start k) end) (next segments) (cons [frame (+ start k) end] (next segments)))]
                 (if (= in-datagram ppp)
                   (do (finish-datagram! in-datagram) (recur segments 0 (inc datagrams)))
@@ -134,5 +137,5 @@
 
 (defn send-points!
   "Send frame's first n points copies times over (send-segments!)."
-  [send! buf compiled frame n copies points-per-packet]
-  (send-segments! send! buf compiled (repeat copies [frame 0 n]) points-per-packet))
+  [send! buf point-layout frame n copies points-per-packet]
+  (send-segments! send! buf point-layout (repeat copies [frame 0 n]) points-per-packet))

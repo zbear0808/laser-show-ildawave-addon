@@ -20,6 +20,18 @@
 
 (declare read-value)
 
+(defn- read-hex4
+  "The code unit of \\uXXXX's four hex digits at i, or -1 when any isn't a
+   hex digit or the text ends first."
+  ^long [^String s ^long i]
+  (if (> (+ i 4) (.length s))
+    -1
+    (loop [j i, v 0]
+      (if (= j (+ i 4))
+        v
+        (let [d (Character/digit (.charAt s j) 16)]
+          (if (neg? d) -1 (recur (inc j) (+ (* v 16) d))))))))
+
 (defn- read-string* [^String s ^long i]
   ;; i is just past the opening quote
   (let [sb (StringBuilder.)]
@@ -38,10 +50,11 @@
                        \n (do (.append sb \newline) (recur (+ i 2)))
                        \r (do (.append sb \return) (recur (+ i 2)))
                        \t (do (.append sb \tab) (recur (+ i 2)))
-                       \u (if (<= (+ i 6) (.length s))
-                            (do (.append sb (char (Integer/parseInt (subs s (+ i 2) (+ i 6)) 16)))
-                                (recur (+ i 6)))
-                            (fail s i "short \\u escape"))
+                       \u (let [v (read-hex4 s (+ i 2))]
+                            (if (neg? v)
+                              (fail s i "bad \\u escape")
+                              (do (.append sb (char v))
+                                  (recur (+ i 6)))))
                        (fail s i "bad escape")))
           :else (do (.append sb c) (recur (inc i))))))))
 

@@ -50,19 +50,33 @@
   "Dark points at the centre, for the stream while the show is dark (S-6)."
   (vec (repeat pacing/BLOCK [0.0 0.0 0.0 0.0 0.0])))
 
+(def ^:const MIN_LEAD_MS
+  "The smallest buffer lead a projector may ask for; pacing raises any lead
+   to the board's start floor (W-5)."
+  20)
+
+(def ^:const MAX_LEAD_MS
+  "The largest buffer lead a projector may ask for: latency against
+   smoothness."
+  250)
+
 (def defaults
-  {:port wire/DEFAULT_PORT :format :xyrgbi16 :lead-ms 60 :points-per-packet 80 :web-api? true})
+  "Every setting's default, merged in check-config. :web-port and
+   :monitor-ms have no field: tests set them for the fake board."
+  {:port wire/DEFAULT_PORT :format :xyrgbi16 :lead-ms 60 :points-per-packet 80 :web-api? true
+   :web-port board-api/WEB_PORT :monitor-ms board-api/MONITOR_MS})
 
 (def fields
   [{:key :host :label "Board address" :type :host :required? true :summary? true
     :hint "192.168.1.50 or ildawavex16v2.local"}
-   {:key :port :label "ILW port" :type :int :min 1 :max 65535 :default wire/DEFAULT_PORT :summary? true}
-   {:key :format :label "Point format" :type :choice :default :xyrgbi16
+   {:key :port :label "ILW port" :type :int :min 1 :max 65535 :default (:port defaults) :summary? true}
+   {:key :format :label "Point format" :type :choice :default (:format defaults)
     :options [[:xyrgbi16 "16-bit colour + intensity"] [:xyrgbi8 "8-bit colour + intensity"]]}
-   {:key :lead-ms :label "Buffer lead (ms)" :type :int :min 20 :max 250 :default 60}
+   {:key :lead-ms :label "Buffer lead (ms)" :type :int :min MIN_LEAD_MS :max MAX_LEAD_MS
+    :default (:lead-ms defaults)}
    {:key :points-per-packet :label "Points per packet" :type :int
-    :min wire/MIN_POINTS_PER_PACKET :max wire/MAX_POINTS_PER_PACKET :default 80}
-   {:key :web-api? :label "Read the board's settings" :type :boolean :default true}])
+    :min wire/MIN_POINTS_PER_PACKET :max wire/MAX_POINTS_PER_PACKET :default (:points-per-packet defaults)}
+   {:key :web-api? :label "Read the board's settings" :type :boolean :default (:web-api? defaults)}])
 
 (defn- now-ns ^long [] (System/nanoTime))
 
@@ -74,8 +88,9 @@
       (throw (ex-info (str "ILW port must be 1–65535, not " (pr-str port)) {:config config})))
     (when-not (wire/formats format)
       (throw (ex-info (str "Unknown point format " (pr-str format)) {:config config})))
-    (when-not (and (int? lead-ms) (<= 20 lead-ms 250))
-      (throw (ex-info (str "Buffer lead must be 20–250 ms, not " (pr-str lead-ms)) {:config config})))
+    (when-not (and (int? lead-ms) (<= MIN_LEAD_MS lead-ms MAX_LEAD_MS))
+      (throw (ex-info (str "Buffer lead must be " MIN_LEAD_MS "–" MAX_LEAD_MS " ms, not " (pr-str lead-ms))
+                      {:config config})))
     (when-not (and (int? points-per-packet)
                    (<= wire/MIN_POINTS_PER_PACKET points-per-packet wire/MAX_POINTS_PER_PACKET))
       (throw (ex-info (str "Points per packet must be " wire/MIN_POINTS_PER_PACKET "–" wire/MAX_POINTS_PER_PACKET
@@ -95,11 +110,19 @@
   (let [^DatagramSocket socket (:socket session)]
     (.send socket (DatagramPacket. data (alength data) ^InetAddress (:address session) (int (:port session))))))
 
-(defn- send-config!
-  "The session's CONFIG, twice for UDP loss (S-1)."
-  [session]
-  (send-bytes! session (:config-bytes session))
-  (send-bytes! session (:config-bytes session)))
+(defn- send-twice!
+  "Twice, for UDP loss: CONFIG (S-1, S-7) and CLEAR (S-6)."
+  [session ^bytes data]
+  (send-bytes! session data)
+  (send-bytes! session data))
+
+(defn- send-config! [session]
+  (send-twice! session (:config-bytes session)))
+
+(defn- stream-of
+  "The stream cursor at frame's start, with no newer frame waiting."
+  [frame]
+  {:frame frame :n (count frame) :cursor 0 :next nil})
 
 (defn- cancelled! [ctx]
   (when-let [cancelled? (:cancelled? ctx)]
@@ -107,29 +130,32 @@
       (throw (ex-info "Stopped while opening" {})))))
 
 (defn open-session
-  "Open a session to the board at config's host (already checked) at
-   rate, the effective scan rate (pps100 × 100), and send its two CONFIGs
-   (S-1). board is the preflight's map, or nil."
+  "Open a session to the board at config's host (config already checked)
+   at pps100, the rate on the wire (S-2), and send its two CONFIGs (S-1).
+   The session runs at pps100 × 100 pts/s. board is the :board atom's
+   first value (board-api/board-info, or {} without the web API)."
   [config ctx pps100 board]
   (cancelled! ctx)
   (let [{:keys [host port format lead-ms points-per-packet]} config
         address (resolve-host host)
         _ (cancelled! ctx)
         rate (* 100 (long pps100))
+        config-bytes (wire/config-packet format pps100)
+        point-layout (wire/layout format)
         buf (wire/datagram-buffer format points-per-packet)
         socket (DatagramSocket.)
         packet (DatagramPacket. (.array buf) 0 ^InetAddress address (int port))
         session {:host host :port port :address address :socket socket
-                 :format format :layout (wire/layout format) :buf buf :packet packet
+                 :layout point-layout :buf buf :packet packet
                  :points-per-packet points-per-packet
-                 :config-bytes (wire/config-packet format pps100)
-                 :rate rate :requested-rate (:scan-rate ctx) :fps (:fps ctx) :lead-ms lead-ms
+                 :config-bytes config-bytes
+                 :rate rate :fps (:fps ctx)
                  :pacer (pacing/make {:rate rate :lead-ms lead-ms})
                  :lock (ReentrantLock.) :closed? (atom false)
-                 :stream (atom {:frame nil :n 0 :cursor 0 :next nil})
+                 :stream (atom (stream-of nil))
                  :state (atom {:lit? false :last-send-ns (now-ns) :points-sent 0 :datagrams 0
                                :clears 0 :reconfigs 0 :sends 0})
-                 :board (atom (or board {}))}]
+                 :board (atom board)}]
     (try
       (send-config! session)
       (swap! (:state session) assoc :last-send-ns (now-ns))
@@ -149,13 +175,13 @@
    board whose web API doesn't answer still gets its stream."
   [config ctx]
   (let [config (check-config config)
-        requested (:scan-rate ctx 30000)
+        requested (:scan-rate ctx)
         unlimited (wire/pps100 requested nil)]
     (if-not (:web-api? config)
-      (open-session config ctx unlimited nil)
+      (open-session config ctx unlimited {})
       (do
         (cancelled! ctx)
-        (let [web-port (:web-port config 80)
+        (let [web-port (:web-port config)
               pre (board-api/preflight (:host config) web-port)
               _ (board-api/check! pre config)
               pps100 (wire/pps100 requested (:rate-limit pre))
@@ -163,7 +189,7 @@
               session (open-session config ctx pps100 (board-api/board-info pre warn))]
           (try
             (assoc session :stop-monitor!
-                   (board-api/start-monitor! session web-port (:monitor-ms config board-api/MONITOR_MS)))
+                   (board-api/start-monitor! session web-port (:monitor-ms config)))
             (catch Throwable t
               (close! session)
               (throw t))))))))
@@ -221,48 +247,37 @@
       (when-let [reason (:reopen-reason @(:board session))]
         (throw (ex-info reason {:reopen? true})))
       (let [now (now-ns)
-            {:keys [last-send-ns]} @(:state session)
-            gap-ms (quot (- now (long last-send-ns)) 1000000)
-            extra (atom 0)]
+            gap-ms (quot (- now (long (:last-send-ns @(:state session)))) 1000000)
+            reconfig? (>= gap-ms OWN_GAP_MS)]
         (when (>= gap-ms BOARD_BLANK_MS)
           ;; The board has emptied its queue by now, whatever the estimate says.
           (pacing/forget! (:pacer session)))
-        (when (>= gap-ms OWN_GAP_MS)
+        (when reconfig?
           (send-config! session)
-          (swap! extra + 2)
-          (reset! (:stream session) {:frame blank-frame :n (count blank-frame) :cursor 0 :next nil})
+          (reset! (:stream session) (stream-of blank-frame))
           (swap! (:state session) #(-> % (assoc :lit? false) (update :reconfigs inc))))
         (let [n (count frame)
-              lit? (:lit? @(:state session))]
-          (if (zero? n)
-            (do
-              (when lit?
-                (let [clear (wire/control-packet :clear-buffer)]
-                  (send-bytes! session clear)
-                  (send-bytes! session clear))
-                (swap! extra + 2)
-                (pacing/forget! (:pacer session))
-                (swap! (:state session) #(-> % (assoc :lit? false) (update :clears inc))))
-              (when-not (identical? blank-frame (:frame @(:stream session)))
-                (reset! (:stream session) {:frame blank-frame :n (count blank-frame) :cursor 0 :next nil}))
-              (let [[points datagrams] (send-run! session now)]
-                (swap! (:state session) #(-> % (assoc :last-send-ns now)
-                                             (update :points-sent + points)
-                                             (update :datagrams + datagrams @extra)
-                                             (update :sends inc)))
-                nil))
-            (do
-              (if lit?
-                (swap! (:stream session) assoc :next frame)
-                ;; After dark, the blanks have no boundary worth keeping.
-                (reset! (:stream session) {:frame frame :n n :cursor 0 :next nil}))
-              (let [[points datagrams] (send-run! session now)]
-                (swap! (:state session) #(-> % (assoc :lit? true :last-send-ns now)
-                                             (update :points-sent + points)
-                                             (update :datagrams + datagrams @extra)
-                                             (update :sends inc)))
-                {:transfers (max 1 (+ (long datagrams) (long @extra)))
-                 :duration-us (api/scan-duration-us (max 1 (long points)) (:rate session))})))))
+              lit? (:lit? @(:state session))
+              clear? (and lit? (zero? n))]
+          (when clear?
+            (send-twice! session (wire/control-packet :clear-buffer))
+            (pacing/forget! (:pacer session))
+            (swap! (:state session) #(-> % (assoc :lit? false) (update :clears inc))))
+          (cond
+            (zero? n) (when-not (identical? blank-frame (:frame @(:stream session)))
+                        (reset! (:stream session) (stream-of blank-frame)))
+            lit? (swap! (:stream session) assoc :next frame)
+            ;; After dark, the blanks have no boundary worth keeping.
+            :else (reset! (:stream session) (stream-of frame)))
+          (let [[points datagrams] (send-run! session now)
+                extra (+ (if reconfig? 2 0) (if clear? 2 0))]
+            (swap! (:state session) #(-> % (assoc :lit? (pos? n) :last-send-ns now)
+                                         (update :points-sent + points)
+                                         (update :datagrams + datagrams extra)
+                                         (update :sends inc)))
+            (when (pos? n)
+              {:transfers (max 1 (+ (long datagrams) extra))
+               :duration-us (api/scan-duration-us (max 1 (long points)) (:rate session))}))))
       (finally
         (.unlock lock)))))
 

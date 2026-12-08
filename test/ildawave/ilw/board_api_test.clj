@@ -4,9 +4,8 @@
   (:require [clojure.test :refer [deftest is testing]]
             [ildawave.ilw.board-api :as board-api]
             [ildawave.ilw.driver :as driver]
-            [ildawave.ilw.fake-board :as fake]))
-
-(defn- ctx [rate] {:id :p1 :scan-rate rate :fps 60 :cancelled? (constantly false)})
+            [ildawave.ilw.fake-board :as fake]
+            [ildawave.ilw.test-support :refer [board-stop! ctx elapsed-ms stream!]]))
 
 (defn- with-board* [opts web f]
   (let [b (fake/start! (assoc opts :web? true))]
@@ -50,7 +49,9 @@
               (refusal % {} 30000)))))
   (testing "another ILW port"
     (with-board* {} {:ilw-port 45458}
-      #(is (= ["The board listens for ILW on port 45458" {}] (refusal % {} 30000)))))
+      #(is (= ["The board listens for ILW on port 45458" {}] (refusal % {} 30000))))
+    (with-board* {} {:ilw-port 45458.0}
+      #(is (= ["The board listens for ILW on port 45458" {}] (refusal % {} 30000)) "a whole number, read as Scan reads it")))
   (testing "busy: SD playback, the test pattern"
     (with-board* {} {:ilda-running? true}
       #(is (= {:busy? true :holder "the board's SD player"} (second (refusal % {} 30000)))))
@@ -61,7 +62,7 @@
       (fn [b]
         (let [t0 (System/nanoTime)
               result (opened b {} 30000)]
-          (is (< (/ (- (System/nanoTime) t0) 1e6) 1000))
+          (is (< (elapsed-ms t0) 1000))
           (is (= [30000 {:level :warning :message "The board's web page didn't answer: its rate limit wasn't checked"}]
                  result))))))
   (testing "an HTTP error counts as no answer"
@@ -71,6 +72,10 @@
     (with-board* {} {:omit-rate-limit? true}
       #(is (= [30000 {:level :warning :message "This firmware doesn't report its rate limit"}]
               (opened % {} 30000)))))
+  (testing "a rate_limit that isn't a finite number counts as none"
+    (with-board* {} {:rate-limit "1e999"}
+      #(is (= [30000 {:level :warning :message "This firmware doesn't report its rate limit"}]
+              (opened % {} 30000)))))
   (testing ":web-api? false: no request at all"
     (with-board* {} {}
       (fn [b]
@@ -78,37 +83,32 @@
         (is (nil? (:requests @(:web b))))))))
 
 (deftest monitor-table-test
-  (let [obs (fn [board m sent poll] (board-api/observe board m sent poll))]
+  (let [obs (fn [board m sent poll] (board-api/observe board m sent poll))
+        memory board-api/monitor-memory]
     (testing "accepted went up"
       (is (= [{:accepted-pts 2000} {:accepted 2000 :sent 900 :misses 0 :stuck 0}]
-             (obs {} {:accepted 1000 :sent 0} 900 {:stream_ilw_samples 2000}))))
+             (obs {} (memory 1000 0) 900 {:stream_ilw_samples 2000}))))
     (testing "accepted didn't move while the driver sent: once is nothing, twice is the error"
-      (let [[b1 m1] (obs {} {:accepted 1000 :sent 0} 900 {:stream_ilw_samples 1000})
+      (let [[b1 m1] (obs {} (memory 1000 0) 900 {:stream_ilw_samples 1000})
             [b2 _] (obs b1 m1 1800 {:stream_ilw_samples 1000})]
         (is (nil? (:error b1)))
         (is (= board-api/not-taking (:error b2)))
         (testing "and it clears once points are taken again"
-          (is (nil? (:error (first (obs b2 {:accepted 1000 :sent 1800} 2700 {:stream_ilw_samples 1900}))))))))
+          (is (nil? (:error (first (obs b2 (memory 1000 1800) 2700 {:stream_ilw_samples 1900}))))))))
     (testing "nothing sent, nothing taken: fine"
-      (is (nil? (:error (first (obs {} {:accepted 1000 :sent 900 :stuck 5} 900 {:stream_ilw_samples 1000}))))))
+      (is (nil? (:error (first (obs {} (assoc (memory 1000 900) :stuck 5) 900 {:stream_ilw_samples 1000}))))))
     (testing "the counters went back: the board restarted"
       (is (= "The board restarted"
-             (:reopen-reason (first (obs {} {:accepted 50000 :sent 0} 900 {:stream_ilw_samples 12}))))))
+             (:reopen-reason (first (obs {} (memory 50000 0) 900 {:stream_ilw_samples 12}))))))
     (testing "three misses: no answer"
-      (let [[b m] (obs {} {} 0 nil)
+      (let [[b m] (obs {} (memory nil 0) 0 nil)
             [b m] (obs b m 0 nil)
             [b3 m] (obs b m 0 nil)]
         (is (nil? (:web-api b)))
         (is (= "no answer" (:web-api b3)))
         (is (nil? (:web-api (first (obs b3 m 0 {:stream_ilw_samples 1})))))))
     (testing "no counter in the reply: unchanged"
-      (is (= {:x 1} (first (obs {:x 1} {:accepted 5} 9 {:product "ILDAWaveX16 V2"})))))))
-
-(defn- stream! [s ms frame]
-  (let [end (+ (System/currentTimeMillis) ms)]
-    (while (< (System/currentTimeMillis) end)
-      (driver/send-frame! s frame)
-      (Thread/sleep 16))))
+      (is (= {:x 1} (first (obs {:x 1} (memory 5 0) 9 {:product "ILDAWaveX16 V2"})))))))
 
 (def ^:private frame (vec (cons [0 0 0 0 0] (repeat 300 [0.2 0.2 1 1 1]))))
 
@@ -117,19 +117,19 @@
     (fn [b]
       (let [s (open! b {:monitor-ms 150} 30000)]
         (try
-          (stream! s 400 frame)
+          (stream! s 400 (constantly frame))
           (is (= :ok (:level (driver/status s))))
           (is (pos? (get-in (driver/status s) [:info :accepted-pts])))
           (testing "the board's own Stop shows as an error, and holds"
-            (fake/send! b (byte-array (map unchecked-byte [0x49 3 0])))
-            (stream! s 600 frame)
+            (board-stop! b)
+            (stream! s 600 (constantly frame))
             (is (= (select-keys board-api/not-taking [:level :message])
                    (select-keys (driver/status s) [:level :message])))
             (is (false? (:enabled? (fake/snapshot b)))))
           (testing "a restart: the next send asks the host to reopen"
             (fake/reset-board! b)
             (swap! (:state b) assoc :accepted 0)
-            (let [e (try (stream! s 600 frame) nil (catch clojure.lang.ExceptionInfo e e))]
+            (let [e (try (stream! s 600 (constantly frame)) nil (catch clojure.lang.ExceptionInfo e e))]
               (is (= ["The board restarted" {:reopen? true}] [(ex-message e) (ex-data e)]))))
           (finally (driver/close! s)))))))
 
@@ -146,6 +146,11 @@
         (is (seq (monitor-threads)))
         (let [t0 (System/nanoTime)]
           (driver/close! s)
-          (is (< (/ (- (System/nanoTime) t0) 1e6) 500) "within CLOSE_MS"))
+          (is (< (elapsed-ms t0) 500) "within CLOSE_MS"))
         (Thread/sleep 400)
         (is (empty? (filter #(.isAlive ^Thread %) (monitor-threads))))))))
+
+(deftest a-host-no-url-can-hold-is-no-answer-test
+  (testing "the preflight never throws for a web page it can't reach (D.2)"
+    (is (= {:answered? false :problem "No URL for the host my_host"}
+           (board-api/preflight "my_host" 80)))))
