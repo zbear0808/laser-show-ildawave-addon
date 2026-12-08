@@ -93,23 +93,24 @@
                 (recur found)))))))))
 
 (defn- ilw-of
-  "What the board's web API says of its ILW: {:active? :port}, or nil when
-   it doesn't answer (its ILW may still work)."
+  "What the board's web API says of its ILW (board-api/protocols), or nil
+   when it doesn't answer (its ILW may still work)."
   [address web-port]
   (try
-    (let [protocols (board-api/get-json address web-port "/api/protocols/config")]
-      {:active? (get-in protocols [:active :ilw_enabled])
-       :port (:ilw_udp_port protocols)})
+    (board-api/protocols address web-port)
     (catch IOException _ nil)
     (catch clojure.lang.ExceptionInfo _ nil)))
 
-(defn- device [{:keys [mac host-name address]} ilw]
+(defn- device
+  "The board's card. Its port is the one its web API names, else ILW's
+   default."
+  [{:keys [mac host-name address]} ilw]
   {:device-key mac
    :name (str host-name " " (str/replace (subs mac 9) ":" ""))
    :outputs [{:output-id 0
               :name "ILW"
               :driver-config {:host address
-                              :port (if (int? (:port ilw)) (:port ilw) wire/DEFAULT_PORT)}}]})
+                              :port (or (:ilw-port ilw) wire/DEFAULT_PORT)}}]})
 
 (defn discover
   "The driver's :discover. opts as the host gives them; :idn-port and
@@ -124,7 +125,7 @@
                  (let [ilw (try (.get ^java.util.concurrent.Future check
                                       (+ board-api/TIMEOUT_MS 100) TimeUnit/MILLISECONDS)
                                 (catch TimeoutException _ (future-cancel check) nil))]
-                   (if (false? (:active? ilw))
+                   (if (false? (:ilw-active? ilw))
                      (do (api/log :info logger (str (:host-name b) " at " (:address b) " has ILW off"))
                          nil)
                      (device b ilw))))

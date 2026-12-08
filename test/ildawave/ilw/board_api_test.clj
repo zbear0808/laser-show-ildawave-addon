@@ -50,7 +50,9 @@
               (refusal % {} 30000)))))
   (testing "another ILW port"
     (with-board* {} {:ilw-port 45458}
-      #(is (= ["The board listens for ILW on port 45458" {}] (refusal % {} 30000)))))
+      #(is (= ["The board listens for ILW on port 45458" {}] (refusal % {} 30000))))
+    (with-board* {} {:ilw-port 45458.0}
+      #(is (= ["The board listens for ILW on port 45458" {}] (refusal % {} 30000)) "a whole number, read as Scan reads it")))
   (testing "busy: SD playback, the test pattern"
     (with-board* {} {:ilda-running? true}
       #(is (= {:busy? true :holder "the board's SD player"} (second (refusal % {} 30000)))))
@@ -69,6 +71,10 @@
       #(is (= :warning (:level (second (opened % {} 30000)))))))
   (testing "older firmware without rate_limit"
     (with-board* {} {:omit-rate-limit? true}
+      #(is (= [30000 {:level :warning :message "This firmware doesn't report its rate limit"}]
+              (opened % {} 30000)))))
+  (testing "a rate_limit that isn't a finite number counts as none"
+    (with-board* {} {:rate-limit "1e999"}
       #(is (= [30000 {:level :warning :message "This firmware doesn't report its rate limit"}]
               (opened % {} 30000)))))
   (testing ":web-api? false: no request at all"

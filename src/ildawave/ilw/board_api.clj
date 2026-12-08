@@ -55,25 +55,44 @@
        (finally
          (.disconnect c))))))
 
-(defn- number-or-nil [v] (when (and (number? v) (not (Double/isNaN (double v)))) v))
+(defn- finite
+  "v when it is a finite number, else nil: the reader turns 1e999 into
+   Infinity, which (long v) refuses."
+  [v]
+  (when (and (number? v) (Double/isFinite (double v))) v))
+
+(defn- port-number [v]
+  (when-let [v (finite v)]
+    (when (and (== (double v) (Math/rint (double v))) (<= 1 v 65535))
+      (long v))))
+
+(defn protocols
+  "What /api/protocols/config says of ILW: {:ilw-active? :ilw-port}.
+   :ilw-active? is active.ilw_enabled, what runs now (the top-level key is
+   the setting for the next boot); :ilw-port is a whole number 1-65535, or
+   nil. Throws as get-json does."
+  [host port]
+  (let [reply (get-json host port "/api/protocols/config")]
+    {:ilw-active? (get-in reply [:active :ilw_enabled])
+     :ilw-port (port-number (:ilw_udp_port reply))}))
 
 (defn preflight
   "What the board says before a session. Never throws for a board that
    doesn't answer: {:answered? false :problem message} then."
   [host port]
   (try
-    (let [protocols (get-json host port "/api/protocols/config")
+    (let [ilw (protocols host port)
           status (get-json host port "/api/rp/status")]
       {:answered? true
-       :ilw-active? (get-in protocols [:active :ilw_enabled])
-       :ilw-port (number-or-nil (:ilw_udp_port protocols))
-       :rate-limit (number-or-nil (:rate_limit status))
+       :ilw-active? (:ilw-active? ilw)
+       :ilw-port (:ilw-port ilw)
+       :rate-limit (finite (:rate_limit status))
        :product (:product status)
        :esp-fw (:esp_fw status)
        :rp-fw (:rp_fw status)
        :ilda-running? (true? (:ilda_running status))
        :test-running? (true? (:test_stream_running status))
-       :accepted (number-or-nil (:stream_ilw_samples status))})
+       :accepted (finite (:stream_ilw_samples status))})
     (catch IOException e
       {:answered? false :problem (str (.getMessage e))})
     (catch clojure.lang.ExceptionInfo e
@@ -126,7 +145,7 @@
   (if (nil? poll)
     (let [misses (inc (long (:misses m 0)))]
       [(cond-> board (>= misses 3) (assoc :web-api "no answer")) (assoc m :misses misses)])
-    (let [accepted (number-or-nil (:stream_ilw_samples poll))
+    (let [accepted (finite (:stream_ilw_samples poll))
           {prev :accepted prev-sent :sent stuck :stuck} m
           board (dissoc board :web-api)
           m (assoc m :misses 0 :accepted accepted :sent sent)]

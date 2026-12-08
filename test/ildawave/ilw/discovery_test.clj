@@ -56,6 +56,17 @@
         (is (= [{:host "127.0.0.1" :port 45457}]
                (map #(get-in % [:outputs 0 :driver-config]) (discovery/discover opts))))))))
 
+(deftest ilw-port-is-read-as-the-preflight-reads-it-test
+  (with-setup* [["ILDAWaveX16" mac-1]] {:ilw-port 45458.0}
+    (fn [_ _ opts]
+      (is (= [{:host "127.0.0.1" :port 45458}]
+             (map #(get-in % [:outputs 0 :driver-config]) (discovery/discover opts))))))
+  (with-setup* [["ILDAWaveX16" mac-1]] {:ilw-port 70000}
+    (fn [_ _ opts]
+      (is (= [{:host "127.0.0.1" :port 45457}]
+             (map #(get-in % [:outputs 0 :driver-config]) (discovery/discover opts)))
+          "no port at all: ILW's default"))))
+
 (deftest nothing-there-test
   (let [t0 (System/nanoTime)]
     (is (= [] (discovery/discover {:timeout-ms 800 :broadcast-address "127.0.0.1" :broadcast-addresses []
