@@ -21,10 +21,10 @@
   [format frame n copies ppp]
   (let [out (atom [])
         buf (wire/datagram-buffer format ppp)
-        count (wire/send-points! (fn [^ByteBuffer b]
-                                   (swap! out conj (bytes->hex (Arrays/copyOfRange (.array b) 0 (.limit b)))))
-                                 buf (wire/layout format) frame n copies ppp)]
-    (is (= count (clojure.core/count @out)))
+        sent (wire/send-points! (fn [^ByteBuffer b]
+                                  (swap! out conj (bytes->hex (Arrays/copyOfRange (.array b) 0 (.limit b)))))
+                                buf (wire/layout format) frame n copies ppp)]
+    (is (= sent (count @out)))
     @out))
 
 (deftest config-packet-matches-sender-test

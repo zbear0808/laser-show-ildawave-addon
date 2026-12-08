@@ -4,9 +4,8 @@
   (:require [clojure.test :refer [deftest is testing]]
             [ildawave.ilw.board-api :as board-api]
             [ildawave.ilw.driver :as driver]
-            [ildawave.ilw.fake-board :as fake]))
-
-(defn- ctx [rate] {:id :p1 :scan-rate rate :fps 60 :cancelled? (constantly false)})
+            [ildawave.ilw.fake-board :as fake]
+            [ildawave.ilw.test-support :refer [board-stop! ctx elapsed-ms stream!]]))
 
 (defn- with-board* [opts web f]
   (let [b (fake/start! (assoc opts :web? true))]
@@ -63,7 +62,7 @@
       (fn [b]
         (let [t0 (System/nanoTime)
               result (opened b {} 30000)]
-          (is (< (/ (- (System/nanoTime) t0) 1e6) 1000))
+          (is (< (elapsed-ms t0) 1000))
           (is (= [30000 {:level :warning :message "The board's web page didn't answer: its rate limit wasn't checked"}]
                  result))))))
   (testing "an HTTP error counts as no answer"
@@ -111,12 +110,6 @@
     (testing "no counter in the reply: unchanged"
       (is (= {:x 1} (first (obs {:x 1} (memory 5 0) 9 {:product "ILDAWaveX16 V2"})))))))
 
-(defn- stream! [s ms frame]
-  (let [end (+ (System/currentTimeMillis) ms)]
-    (while (< (System/currentTimeMillis) end)
-      (driver/send-frame! s frame)
-      (Thread/sleep 16))))
-
 (def ^:private frame (vec (cons [0 0 0 0 0] (repeat 300 [0.2 0.2 1 1 1]))))
 
 (deftest monitor-sees-stop-and-restart-test
@@ -124,19 +117,19 @@
     (fn [b]
       (let [s (open! b {:monitor-ms 150} 30000)]
         (try
-          (stream! s 400 frame)
+          (stream! s 400 (constantly frame))
           (is (= :ok (:level (driver/status s))))
           (is (pos? (get-in (driver/status s) [:info :accepted-pts])))
           (testing "the board's own Stop shows as an error, and holds"
-            (fake/send! b (byte-array (map unchecked-byte [0x49 3 0])))
-            (stream! s 600 frame)
+            (board-stop! b)
+            (stream! s 600 (constantly frame))
             (is (= (select-keys board-api/not-taking [:level :message])
                    (select-keys (driver/status s) [:level :message])))
             (is (false? (:enabled? (fake/snapshot b)))))
           (testing "a restart: the next send asks the host to reopen"
             (fake/reset-board! b)
             (swap! (:state b) assoc :accepted 0)
-            (let [e (try (stream! s 600 frame) nil (catch clojure.lang.ExceptionInfo e e))]
+            (let [e (try (stream! s 600 (constantly frame)) nil (catch clojure.lang.ExceptionInfo e e))]
               (is (= ["The board restarted" {:reopen? true}] [(ex-message e) (ex-data e)]))))
           (finally (driver/close! s)))))))
 
@@ -153,7 +146,7 @@
         (is (seq (monitor-threads)))
         (let [t0 (System/nanoTime)]
           (driver/close! s)
-          (is (< (/ (- (System/nanoTime) t0) 1e6) 500) "within CLOSE_MS"))
+          (is (< (elapsed-ms t0) 500) "within CLOSE_MS"))
         (Thread/sleep 400)
         (is (empty? (filter #(.isAlive ^Thread %) (monitor-threads))))))))
 

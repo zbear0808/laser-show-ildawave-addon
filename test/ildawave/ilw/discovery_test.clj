@@ -3,7 +3,8 @@
             [ildawave.ilw.discovery :as discovery]
             [ildawave.ilw.driver :as driver]
             [ildawave.ilw.fake-board :as fake]
-            [ildawave.ilw.fake-idn-responder :as responder]))
+            [ildawave.ilw.fake-idn-responder :as responder]
+            [ildawave.ilw.test-support :refer [elapsed-ms]]))
 
 (def ^:private mac-1 [0x24 0x6F 0x28 0xAA 0xBB 0xCC])
 (def ^:private mac-2 [0x24 0x6F 0x28 0x01 0x02 0x03])
@@ -31,7 +32,7 @@
     (fn [board r opts]
       (let [t0 (System/nanoTime)
             devices (discovery/discover opts)]
-        (is (< (/ (- (System/nanoTime) t0) 1e6) 1500) "within :timeout-ms")
+        (is (< (elapsed-ms t0) 1500) "within :timeout-ms")
         (is (= 1 @(:requests r)) "one request per distinct target")
         (is (= [{:device-key "24:6F:28:AA:BB:CC"
                  :name "ILDAWaveX16 AABBCC"
@@ -71,4 +72,4 @@
   (let [t0 (System/nanoTime)]
     (is (= [] (discovery/discover {:timeout-ms 800 :broadcast-address "127.0.0.1" :broadcast-addresses []
                                    :idn-port 9 :web-port 9})))
-    (is (< (/ (- (System/nanoTime) t0) 1e6) 800))))
+    (is (< (elapsed-ms t0) 800))))

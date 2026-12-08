@@ -14,7 +14,7 @@
   (testing "W-5: every lead starts output"
     (doseq [rate [1000 5000 10000 25000 30000 50000 100000]
             lead-ms [20 60 250]]
-      (is (> (pacing/lead-points rate lead-ms) (* 256 (pacing/prefill-blocks rate))) [rate lead-ms]))))
+      (is (> (pacing/lead-points rate lead-ms) (* 256 (pacing/prefill-blocks rate))) (pr-str [rate lead-ms])))))
 
 (deftest top-up-to-the-lead-test
   (let [p (pacing/make {:rate 30000 :lead-ms 60})

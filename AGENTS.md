@@ -14,6 +14,7 @@ A Laser Show add-on (output API 1) whose driver `:ildawave/ilw` streams to ILDAW
 | `src/ildawave/ilw/discovery.clj` | Scan: IDN-Hello's request, the replies named ILDAWave…, each board's ILW port (D.4) |
 | `resources/laser-show-addon.edn` | The add-on descriptor |
 | `test/ildawave/ilw/fake_board.clj`, `fake_idn_responder.clj` | The board's ILW server and web API on loopback, after its firmware; canned IDN-Hello replies |
+| `test/ildawave/ilw/test_support.clj` | What the driver's tests share: the host's ctx, `stream!`, the board's own Stop, `elapsed-ms` |
 | `test/ildawave/ilw/sender_vectors.edn`, `tools/ilw_vectors.py` | The outside oracle's bytes, and the script that makes them from an ILDAWaveX16V2 checkout |
 | `test/ildawave/jar_load_test.clj`, `reflection_test.clj` | The jar built and loaded through the host's loader in a fresh JVM; every `src/` namespace loaded with `*warn-on-reflection*` |
 | `build.clj` | `jar` and `verify-jar` |
