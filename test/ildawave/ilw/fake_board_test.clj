@@ -95,3 +95,20 @@
     (send! 0x49 1 1 2 7 0x2C 1)
     (fake/send! *board* (bytes* 0x49 2 1 0 0 0 0 0 0 0 0 0 0))
     (is (= [0 0 -32768 -32768 -32768 32767 -32768 -32768] (peek (:samples (settle)))))))
+
+(deftest fake-loses-and-drifts-when-asked-test
+  (let [b (fake/start! {:drop-every 3 :clock-ppm 1000000})]
+    (try
+      (fake/send! b (bytes* 0x49 1 1 3 7 0x2C 1))
+      (dotimes [_ 6] (fake/send! b (points16 (repeat 200 [0 0 0 0 0 0]))))
+      (Thread/sleep 30)
+      (let [st (fake/snapshot b)]
+        (testing "every 3rd POINTS datagram is lost before the board sees it"
+          (is (= 800 (:accepted st)))
+          (is (= 2 (:lost st)))
+          (is (= 4 (:points-packets st))))
+        (testing "queued is the ring's fill"
+          (is (= (long (:queued st)) (fake/queued b)))))
+      (finally (fake/stop! b))))
+  (testing "off by default"
+    (is (zero? (:lost (fake/snapshot *board*))))))

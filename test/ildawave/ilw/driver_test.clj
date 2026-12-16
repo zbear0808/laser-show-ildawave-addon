@@ -3,8 +3,10 @@
   (:require [clojure.test :refer [deftest is testing use-fixtures]]
             [ildawave.ilw.driver :as driver]
             [ildawave.ilw.fake-board :as fake]
-            [ildawave.ilw.test-support :refer [board-stop! ctx elapsed-ms stream!]]
-            [laser-show.output.api :as api])
+            [ildawave.ilw.pacing :as pacing]
+            [ildawave.ilw.test-support :refer [board-stop! ctx elapsed-ms send! stream!]]
+            [laser-show.output.api :as api]
+            [laser-show.output.driver :as host-driver])
   (:import [java.util.concurrent.locks ReentrantLock]))
 
 (def ^:dynamic *board* nil)
@@ -25,6 +27,11 @@
   [n colour]
   (vec (cons [-1.0 0.0 0.0 0.0 0.0]
              (for [i (range 1 n)] [(- (/ (* 2.0 i) n) 1.0) 0.5 colour colour colour]))))
+
+(defn- marked
+  "n points, dark first, all at x = mark, lit."
+  [n mark]
+  (vec (cons [mark 0.0 0.0 0.0 0.0] (repeat (dec n) [mark 0.0 1.0 1.0 1.0]))))
 
 (defn- x-of [point] (api/scale-xy (first point) :s16))
 
@@ -64,9 +71,11 @@
                           (range 0 (- (count xs) 3)))]
         (is (nil? errors))
         (is (some? first-g) "g arrived")
-        (testing "W-4: f repeats whole and in order until g takes over at one of f's boundaries"
-          (is (zero? (mod first-g 500)))
-          (is (= (take first-g (cycle fx)) (take first-g xs))))
+        (testing "the first send, two whole fs, is padded dark at f's last point up to the start floor"
+          (is (= (concat fx fx (repeat 280 (peek fx))) (take 1280 xs))))
+        (testing "W-4: then f repeats whole and in order until g takes over at one of f's boundaries"
+          (is (zero? (mod (- first-g 1280) 500)))
+          (is (= (take (- first-g 1280) (cycle fx)) (take (- first-g 1280) (drop 1280 xs)))))
         (testing "then g repeats, whole"
           (let [rest-xs (drop first-g xs)
                 whole (* 300 (quot (count rest-xs) 300))]
@@ -77,12 +86,12 @@
       (finally (driver/close! s)))))
 
 (deftest output-starts-at-every-rate-test
-  (doseq [[rate lead-ms] [[10000 60] [30000 60] [30000 20] [100000 60]]]
-    (testing (str rate " pts/s, lead " lead-ms " ms")
+  (doseq [rate [1000 10000 30000 100000]]
+    (testing (str rate " pts/s")
       (fake/reset-board! *board*)
-      (let [s (open! {:lead-ms lead-ms} (ctx rate))]
+      (let [s (open! {} (ctx rate))]
         (try
-          (driver/send-frame! s (ramp 400 1.0))
+          (send! s (ramp 400 1.0) 400)
           (is (:started? (settle)) "W-5")
           (finally (driver/close! s)))))))
 
@@ -90,10 +99,8 @@
   (let [s (open!)]
     (try
       (stream! s 600 (constantly (ramp 500 1.0)))
-      (driver/send-frame! s (ramp 500 1.0))
-      (Thread/sleep 5)
       (let [{:keys [queued underruns dropped-full log]} (fake/snapshot *board*)]
-        (is (< 1000 queued 2400) (str "about 1,800 points queued, not " queued))
+        (is (< 400 queued 1500) (str "about the 30 ms lead, 900 points, queued, not " queued))
         (is (zero? underruns))
         (is (zero? dropped-full))
         (is (not-any? #{:blanked :disabled} log)))
@@ -116,7 +123,7 @@
           (is started? "the blank stream keeps the board running"))
         (testing "lit again: the new frame starts at once"
           (let [before (count (:samples (settle)))]
-            (driver/send-frame! s (ramp 500 1.0))
+            (send! s (ramp 500 1.0) 900)
             (is (some #(< -32768 (nth % 2)) (drop before (:samples (settle))))))))
       (finally (driver/close! s)))))
 
@@ -155,16 +162,54 @@
           (is (= accepted (:accepted st)))))
       (finally (driver/close! s)))))
 
-(deftest huge-frame-plays-whole-test
-  (let [f (ramp 20000 1.0)
+(deftest ring-sized-frame-plays-whole-test
+  (let [f (ramp driver/MAX_FRAME_POINTS 1.0)
         g (ramp 300 0.5)
         s (open! {} (ctx 100000))]
     (try
-      (driver/send-frame! s f)
+      (is (= 16384 (:max-points-per-frame (driver/session-info s))) "the ring, A.3")
+      (send! s f driver/MAX_FRAME_POINTS)
       (stream! s 350 (constantly g))
-      (let [xs (mapv first (:samples (settle)))]
-        (is (= (map x-of f) (take 20000 xs)) "all of it, in order")
-        (is (= (map x-of g) (take 300 (drop 20000 xs))) "then the newest frame"))
+      (let [{:keys [samples dropped-full]} (settle)
+            xs (mapv first samples)]
+        (is (zero? dropped-full))
+        (is (= (map x-of f) (take 16384 xs)) "all of it, in order")
+        (is (= (map x-of g) (take 300 (drop 16384 xs))) "then the newest frame"))
+      (finally (driver/close! s)))))
+
+(deftest longer-frame-is-cut-to-the-ring-test
+  (let [f (ramp 20000 1.0)
+        s (open! {} (ctx 100000))]
+    (try
+      (send! s f 20000)
+      (let [{:keys [samples dropped-full]} (settle)
+            cut (api/cut-frame f driver/MAX_FRAME_POINTS)]
+        (is (zero? dropped-full) "the host cut it, so the board drops nothing")
+        (is (= 16384 (count cut) (count samples)))
+        (is (= (map x-of cut) (map first samples))))
+      (finally (driver/close! s)))))
+
+(deftest ring-sized-frames-stream-without-a-drop-test
+  (let [s (open! {} (ctx 100000))]
+    (try
+      (stream! s 600 (constantly (ramp driver/MAX_FRAME_POINTS 1.0)))
+      (let [{:keys [dropped-full samples]} (settle)]
+        (is (zero? dropped-full))
+        (is (zero? (mod (count samples) driver/MAX_FRAME_POINTS)) "each frame whole")
+        (is (< 1 (quot (count samples) driver/MAX_FRAME_POINTS))))
+      (finally (driver/close! s)))))
+
+(deftest dark-without-a-budget-test
+  (let [s (open!)]
+    (try
+      (send! s (marked 1300 0.5) 1300)
+      (testing "the host's recovery and dark tail send [] with no :point-budget"
+        (let [now (System/nanoTime)]
+          (driver/send-frame! s [] {:tick nil :rendered-at-ns now :present-at-ns now :point-budget nil})
+          (driver/send-frame! s [] {:tick nil :rendered-at-ns now :present-at-ns now :point-budget nil})))
+      (let [{:keys [samples log]} (settle)]
+        (is (= 2 (count (filter #{:clear-buffer} log))))
+        (is (= (+ 1300 1280) (count samples)) "the floor's blanks, then nothing more"))
       (finally (driver/close! s)))))
 
 (deftest close-sends-two-stops-test
@@ -177,7 +222,7 @@
       (is (= 2 (count (filter #{:stop} log))) "a second close! does nothing")
       (is (false? enabled?))
       (is (false? started?)))
-    (is (thrown? clojure.lang.ExceptionInfo (driver/send-frame! s (ramp 500 1.0))))))
+    (is (thrown? clojure.lang.ExceptionInfo (send! s (ramp 500 1.0) 900)))))
 
 (deftest close-ends-a-stuck-send-test
   (let [s (open!)
@@ -201,22 +246,119 @@
 (deftest status-reads-atoms-only-test
   (let [s (open!)]
     (try
-      (driver/send-frame! s (ramp 500 1.0))
+      (send! s (ramp 500 1.0) 900)
       (let [{:keys [level info]} (driver/status s)]
         (is (= :ok level))
         (is (= 30000 (:scan-rate info)))
-        (is (= 60 (:lead-ms info)))
+        (is (nil? (:lead-ms info)) "the host shows its own lead")
+        (is (< 1000 (:queued-pts info) 1281))
+        (is (false? (:measured? info)))
         (is (pos? (:sent-pts info))))
-      (finally (driver/close! s))))
-  (let [s (open! {} (assoc (ctx) :fps 10))]
-    (try
-      (is (= {:level :warning :message "ILW needs 20 fps or more; this projector runs at 10"}
-             (select-keys (driver/status s) [:level :message])))
       (finally (driver/close! s)))))
 
 (deftest bad-config-is-refused-test
   (is (thrown-with-msg? clojure.lang.ExceptionInfo #"address is missing" (driver/open {:host " "} (ctx))))
-  (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Buffer lead" (open! {:lead-ms 5} (ctx))))
   (is (thrown-with-msg? clojure.lang.ExceptionInfo #"point format" (open! {:format :full16} (ctx))))
   (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Stopped while opening"
                         (open! {} (assoc (ctx) :cancelled? (constantly true))))))
+
+(deftest pull-sends-each-frame-once-test
+  (testing "B-3: each point of a frame reaches the wire once, the newest frame at once"
+    (let [s (open!)]
+      (try
+        (send! s (marked 1300 0.1) 1300)
+        (send! s (marked 500 0.2) 500)
+        (send! s (marked 700 0.3) 500)
+        (let [xs (mapv first (:samples (settle)))
+              x (fn [m] (api/scale-xy m :s16))]
+          (is (= (concat (repeat 1300 (x 0.1)) (repeat 500 (x 0.2)) (repeat 700 (x 0.3))) xs)))
+        (finally (driver/close! s))))))
+
+(deftest pads-to-start-floor-test
+  (let [s (open!)
+        floor (pacing/start-floor 30000)
+        lit? #(< -32768 (nth % 2))]
+    (try
+      (is (= 1280 floor))
+      (testing "not running: 900 lit, then 380 dark at the frame's last point"
+        (send! s (marked 900 0.5) 900)
+        (let [{:keys [samples started?]} (settle)]
+          (is (= 1280 (count samples)))
+          (is (every? lit? (subvec samples 1 900)))
+          (is (not-any? lit? (subvec samples 900)) "B-4: padding is dark only")
+          (is (every? #(= (api/scale-xy 0.5 :s16) (first %)) (subvec samples 900)))
+          (is started?)))
+      (testing "running: 500 lit, nothing more"
+        (send! s (marked 500 0.5) 500)
+        (is (= 1780 (count (:samples (settle))))))
+      (testing "after a CLEAR, dark: blanks up to the floor, so the board runs"
+        (send! s [] 900)
+        (let [{:keys [samples started? log]} (settle)]
+          (is (some #{:clear-buffer} log))
+          (is (= (+ 1780 1280) (count samples)))
+          (is started?)))
+      (testing "dark and running: the budget's blanks"
+        (send! s [] 300)
+        (is (= (+ 1780 1280 300) (count (:samples (settle))))))
+      (finally (driver/close! s)))))
+
+(deftest dead-socket-throws-reopen-test
+  (let [s (open!)]
+    (is (map? (driver/buffer-state s (System/nanoTime))))
+    (swap! (:board s) assoc :reopen-reason "The board restarted")
+    (is (= {:reopen? true} (try (driver/buffer-state s (System/nanoTime)) nil
+                                (catch clojure.lang.ExceptionInfo e (ex-data e)))))
+    (swap! (:board s) dissoc :reopen-reason)
+    (driver/close! s)
+    (is (= {:reopen? true} (try (driver/buffer-state s (System/nanoTime)) nil
+                                (catch clojure.lang.ExceptionInfo e (ex-data e)))))))
+
+(deftest driver-map-validates-test
+  (is (= [] (host-driver/validate-addon-driver driver/driver)))
+  (is (fn? (:buffer-state driver/driver)))
+  (is (fn? (:session-info driver/driver)))
+  (is (not (contains? driver/driver :ready?)))
+  (is (= 200000 (get-in driver/driver [:capabilities :scan-rate :max])) "Q1: the firmware's ceiling")
+  (is (not-any? #{:lead-ms} (map :key (:fields driver/driver))) "the host owns the lead"))
+
+(deftest open-reports-true-rate-test
+  (let [b (fake/start! {:rate-limit 25000 :web? true})]
+    (try
+      (let [s (driver/open {:host "127.0.0.1" :port (fake/port b) :web-port (fake/web-port b)} (ctx 30000))]
+        (try
+          (is (= {:scan-rate 25000 :max-points-per-frame 16384} ((:session-info driver/driver) s)))
+          (is (= 25000 (:scan-rate ((:buffer-state driver/driver) s (System/nanoTime)))))
+          (finally (driver/close! s))))
+      (finally (fake/stop! b)))))
+
+(defn- estimate-error
+  "How far the driver's estimate is from the fake's ring, after streaming
+   ms through the host's pull loop against board, and 10 ms for the fake
+   to take the last datagrams."
+  [board ms]
+  (let [s (driver/open {:host "127.0.0.1" :port (fake/port board) :web-port (fake/web-port board)
+                        :monitor-ms 150}
+                       (ctx 30000))]
+    (try
+      (stream! s ms (constantly (ramp 500 1.0)))
+      (Thread/sleep 10)
+      (let [{:keys [queued-points measured?]} (driver/buffer-state s (System/nanoTime))
+            truth (fake/queued board)]
+        {:error (Math/abs (- (long queued-points) truth)) :measured? measured?
+         :lost (:lost (fake/snapshot board))})
+      (finally (driver/close! s)))))
+
+(deftest estimate-tracks-lossy-board-test
+  (let [b (fake/start! {:web? true :drop-every 10})]
+    (try
+      (let [{:keys [error measured? lost]} (estimate-error b 2000)]
+        (is (pos? lost))
+        (is measured?)
+        (is (< error 600) "B-6: within one poll's loss: 150 ms × 30,000 pts/s × 10 %"))
+      (finally (fake/stop! b)))))
+
+(deftest estimate-tracks-drifting-board-test
+  (let [b (fake/start! {:web? true :clock-ppm 50})]
+    (try
+      (is (< (:error (estimate-error b 10000)) 600) "no worse than a lossy board's")
+      (finally (fake/stop! b)))))

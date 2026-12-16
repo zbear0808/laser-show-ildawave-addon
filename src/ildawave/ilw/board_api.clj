@@ -12,6 +12,7 @@
    Requests go through java.net.HttpURLConnection on the caller's thread,
    with short timeouts, so no client threads outlive the session."
   (:require [ildawave.ilw.json :as json]
+            [ildawave.ilw.pacing :as pacing]
             [laser-show.output.api :as api])
   (:import [java.io IOException InputStream]
            [java.net HttpURLConnection URI URISyntaxException URL]
@@ -29,8 +30,14 @@
   300)
 
 (def ^:const MONITOR_MS
-  "How often the monitor polls: as often as the board's own page does."
+  "How often the monitor polls while the show is dark: as often as the
+   board's own page does."
   2000)
+
+(def ^:const MONITOR_LIT_MS
+  "How often the monitor polls while points are lit: the pacer's
+   correction (D.3) is as fresh as the last poll."
+  500)
 
 (def ^:const MAX_BODY 65536)
 
@@ -161,21 +168,29 @@
   "The monitor's memory before its first poll: the board's count of
    accepted points (or nil) and the points the driver had sent."
   [accepted sent]
-  {:accepted accepted :sent sent :stuck 0 :misses 0})
+  {:accepted accepted :sent sent :stuck 0 :misses 0 :deficit 0 :credit 0})
 
 (defn observe
   "The monitor's step (docs/ilw-contract.md D.3), pure: board' from the board atom's
    value, the monitor's memory m (monitor-memory), the
    points the driver has sent in all, and the poll (a status map, or nil
-   for no answer). Returns [board' m']."
+   for no answer). Returns [board' m']. When both counts moved, m'
+   :deficit is the points sent since the last poll that the board never
+   accepted; more accepted than sent (points in flight at the last poll)
+   is :credit against the next deficit, so in-flight points never count
+   as lost."
   [board m sent poll]
   (if (nil? poll)
     (let [misses (inc (long (:misses m)))]
-      [(cond-> board (>= misses 3) (assoc :web-api "no answer")) (assoc m :misses misses)])
+      [(cond-> board (>= misses 3) (assoc :web-api "no answer")) (assoc m :misses misses :deficit 0)])
     (let [accepted (finite (:stream_ilw_samples poll))
           {prev :accepted prev-sent :sent stuck :stuck} m
           board (dissoc board :web-api)
-          m (assoc m :misses 0 :accepted accepted :sent sent)]
+          excess (when (and accepted prev prev-sent (> (long accepted) (long prev)) (> (long sent) (long prev-sent)))
+                   (+ (long (:credit m)) (- (- (long sent) (long prev-sent)) (- (long accepted) (long prev)))))
+          m (assoc m :misses 0 :accepted accepted :sent sent
+                   :deficit (if excess (max 0 (long excess)) 0)
+                   :credit (if excess (min 0 (long excess)) (:credit m)))]
       (cond
         (nil? accepted) [board m]
 
@@ -191,9 +206,12 @@
         [(-> board (assoc :accepted-pts accepted) (dissoc :error)) (assoc m :stuck 0)]))))
 
 (defn start-monitor!
-  "Poll the board every interval-ms on a daemon thread of its own, folding
-   each answer into (:board session) with observe. Returns a function that
-   stops it, waiting at most about TIMEOUT_MS for a request in flight."
+  "Poll the board every interval-ms on a daemon thread of its own (at most
+   MONITOR_LIT_MS while lit), folding each answer into (:board session)
+   with observe and taking its deficit off the pacer's estimate. The sent
+   count is read before the request, so points still in flight are never
+   counted lost. Returns a function that stops it, waiting at most about
+   TIMEOUT_MS for a request in flight."
   [session web-port interval-ms]
   (let [running (atom true)
         host (:host session)
@@ -202,14 +220,18 @@
                 (fn []
                   (try
                     (while @running
-                      (Thread/sleep (long interval-ms))
+                      (Thread/sleep (if (:lit? @(:state session))
+                                      (min (long interval-ms) MONITOR_LIT_MS)
+                                      (long interval-ms)))
                       (when @running
-                        (let [poll (or-no-answer #(get-json host web-port "/api/rp/status"))
-                              sent (:points-sent @(:state session))]
+                        (let [sent (:points-sent @(:state session))
+                              poll (or-no-answer #(get-json host web-port "/api/rp/status"))]
                           (when @running
                             (let [[board m] (observe @(:board session) @memory sent poll)]
                               (reset! memory m)
-                              (reset! (:board session) board))))))
+                              (reset! (:board session) board)
+                              (when (pos? (long (:deficit m)))
+                                (pacing/corrected! (:pacer session) (:deficit m) (System/nanoTime))))))))
                     (catch InterruptedException _ nil)
                     (catch Throwable t
                       (api/log :warn logger t (str "The board monitor for " host " stopped")))))

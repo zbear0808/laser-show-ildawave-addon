@@ -23,9 +23,8 @@ Scan finds the board twice, as an IDN card and an ILW card, both off. Turn on on
 | Board address | — | IP address or host name |
 | ILW port | 45457 | The board's ILW port |
 | Point format | 16-bit colour + intensity | 12 bytes a point. 8-bit (8 bytes) for Wi-Fi. Intensity is the brightest colour, 0 when dark |
-| Buffer lead (ms) | 60 | How much is kept queued on the board: latency against smoothness. Raised to what the board needs to start at low rates (128 ms at 10 k pts/s) |
 | Points per packet | 80 | 16–120. Fewer for Wi-Fi |
-| Read the board's settings | on | Reads the board's web page (HTTP): is ILW on, its scanner rate limit, is it busy; and checks every 2 s that it takes the points |
+| Read the board's settings | on | Reads the board's web page (HTTP): is ILW on, its scanner rate limit, is it busy; and checks that it takes the points, every 500 ms while lit (correcting the queue estimate for lost packets) and 2 s while dark |
 
 The projector's **Scan rate** is lowered to the board's scanner limit, and rounded to hundreds (ILW's unit).
 
@@ -33,7 +32,7 @@ The projector's **Scan rate** is lowered to the board's scanner limit, and round
 
 | Status | Meaning |
 |---|---|
-| Streaming | Fine. The line under it shows the rate, the lead, points sent and points the board took |
+| Streaming | Fine. The line under it shows the rate, the points estimated queued on the board, points sent and points the board took |
 | "Scan rate lowered to 25000, the board's limit" | The projector asks for more than the board's saved limit |
 | "The board's web page didn't answer: its rate limit wasn't checked" | Streaming anyway; set the scan rate at or below the board's limit yourself |
 | "The board isn't taking points (stopped from its web page?)…" | Someone pressed Stop on the board, or ILW was disabled. The board's Stop holds: stop and start the projector in Laser Show to resume |
@@ -54,11 +53,12 @@ At low power, with a beam stop:
 5. Rebooting the board while streaming: output comes back by itself within about 5 s of the board being on the network.
 6. A projector at 30 k against a board limit of 25 k: the card warns; no cut lines.
 7. One hour of unbroken lit output at 30 k: note any flicker (an underrun) and the delay against a beat, at the start and the end (clock drift, `docs/ilw-contract.md` E).
-8. Wi-Fi: the same at 8-bit and 64 points a packet.
+8. Wi-Fi: the same at 8-bit and 64 points a packet; the card's queued points stay near the Lead (the monitor's loss correction, `docs/ilw-contract.md` D.3).
+9. One very long frame (an ILDA file of more than 16,384 points) at 30 k: Laser Show cuts it to the board's 16,384, and that part plays with no dropped piece.
 
 ## How it works
 
-[`docs/ilw-contract.md`](docs/ilw-contract.md) has ILW as the firmware reads it (with source lines), the rules the driver sends by, byte examples, and the tables the tests check. In short: one CONFIG sets the format and rate; then a stream of POINTS packets; the board never replies. Each frame from Laser Show tops the board's estimated queue up to the lead, continuing the current frame and switching to the newest one at a frame boundary, so frames are drawn whole.
+[`docs/ilw-contract.md`](docs/ilw-contract.md) has ILW as the firmware reads it (with source lines), the rules the driver sends by, byte examples, and the tables the tests check. In short: one CONFIG sets the format and rate; then a stream of POINTS packets; the board never replies. Laser Show keeps the board's queue about the projector's Lead deep (30 ms by default) from the driver's estimate of it, and each frame it sends goes out once, whole; the first one after the board's queue empties is padded dark to what the board needs to start (43 ms at 30 k pts/s).
 
 ## Build and test
 

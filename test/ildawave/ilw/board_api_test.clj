@@ -5,7 +5,7 @@
             [ildawave.ilw.board-api :as board-api]
             [ildawave.ilw.driver :as driver]
             [ildawave.ilw.fake-board :as fake]
-            [ildawave.ilw.test-support :refer [board-stop! ctx elapsed-ms stream!]]))
+            [ildawave.ilw.test-support :refer [board-stop! ctx elapsed-ms send! stream!]]))
 
 (defn- with-board* [opts web f]
   (let [b (fake/start! (assoc opts :web? true))]
@@ -86,7 +86,7 @@
   (let [obs (fn [board m sent poll] (board-api/observe board m sent poll))
         memory board-api/monitor-memory]
     (testing "accepted went up"
-      (is (= [{:accepted-pts 2000} {:accepted 2000 :sent 900 :misses 0 :stuck 0}]
+      (is (= [{:accepted-pts 2000} {:accepted 2000 :sent 900 :misses 0 :stuck 0 :deficit 0 :credit -100}]
              (obs {} (memory 1000 0) 900 {:stream_ilw_samples 2000}))))
     (testing "accepted didn't move while the driver sent: once is nothing, twice is the error"
       (let [[b1 m1] (obs {} (memory 1000 0) 900 {:stream_ilw_samples 1000})
@@ -109,6 +109,32 @@
         (is (nil? (:web-api (first (obs b3 m 0 {:stream_ilw_samples 1})))))))
     (testing "no counter in the reply: unchanged"
       (is (= {:x 1} (first (obs {:x 1} (memory 5 0) 9 {:product "ILDAWaveX16 V2"})))))))
+
+(deftest monitor-deficit-table-test
+  (let [deficit (fn [m sent poll] (:deficit (second (board-api/observe {} m sent poll))))
+        memory board-api/monitor-memory]
+    (testing "sent 60,000, accepted 59,920 since the last poll: 80 lost"
+      (is (= 80 (deficit (memory 1000 5000) 65000 {:stream_ilw_samples 60920}))))
+    (testing "all accepted: none"
+      (is (= 0 (deficit (memory 1000 5000) 65000 {:stream_ilw_samples 61000}))))
+    (testing "more accepted than sent since (points in flight at the last poll): none, never negative"
+      (is (= 0 (deficit (memory 1000 5000) 6000 {:stream_ilw_samples 2100}))))
+    (testing "points in flight at one poll are accepted by the next: a credit, never a deficit"
+      (let [[_ m1] (board-api/observe {} (memory 1000 5000) 6000 {:stream_ilw_samples 2100})
+            [_ m2] (board-api/observe {} m1 7000 {:stream_ilw_samples 3000})]
+        (is (= [0 -100] [(:deficit m1) (:credit m1)]))
+        (is (= [0 0] [(:deficit m2) (:credit m2)]))
+        (let [[_ m3] (board-api/observe {} m2 8000 {:stream_ilw_samples 3950})]
+          (is (= [50 0] [(:deficit m3) (:credit m3)])))))
+    (testing "accepted didn't move: the stuck check's, not a deficit"
+      (is (= 0 (deficit (memory 1000 5000) 6000 {:stream_ilw_samples 1000}))))
+    (testing "nothing sent since: none"
+      (is (= 0 (deficit (memory 1000 5000) 5000 {:stream_ilw_samples 1200}))))
+    (testing "the first poll, a restart, no answer, no counter: none"
+      (is (= 0 (deficit (memory nil 5000) 6000 {:stream_ilw_samples 900})))
+      (is (= 0 (deficit (memory 50000 5000) 6000 {:stream_ilw_samples 12})))
+      (is (= 0 (deficit (memory 1000 5000) 6000 nil)))
+      (is (= 0 (deficit (memory 1000 5000) 6000 {:product "ILDAWaveX16 V2"}))))))
 
 (def ^:private frame (vec (cons [0 0 0 0 0] (repeat 300 [0.2 0.2 1 1 1]))))
 
@@ -140,7 +166,7 @@
   (with-board* {} {}
     (fn [b]
       (let [s (open! b {:monitor-ms 50} 30000)]
-        (driver/send-frame! s frame)
+        (send! s frame 900)
         (swap! (:web b) assoc :hang-ms 250)
         (Thread/sleep 120)
         (is (seq (monitor-threads)))
