@@ -1,6 +1,6 @@
 # ILW buffered output: report the board's queue, take host-sized frames
 
-**Status:** Proposed (2026-12-15)   **Last verified against:** bf4f22f
+**Status:** Ready (2026-12-15)   **Last verified against:** bf4f22f
 **Depends on:** host 2026-12-15-buffered-output/0 (contract doc), host 2026-12-15-buffered-output/1 (lane `engine`) (host repo `laser-idn-project`)   **Supersedes:** none   **Related findings:** brief-plans.md "ILW" (host repo, same folder)
 
 Tier 2: the driver map (the output API) and the driver lifecycle change. The host plan owns the contract's final shape; where it lands differently from the sketch in `brief-plans.md`, this plan follows the host and is edited in place.
@@ -130,3 +130,7 @@ One lane: the pacer, monitor and driver share the session's atoms (AGENTS.md hos
 - **Q4** Start floor (W-5). The board won't start playing until it holds `start-floor` points (1,280 at 30 kpps, about 43 ms), more than the host's ★ 30 ms lead (host Q2), and the host contract has no key to ask for more. ★(a) the driver pads its first sends of a run with dark points up to the floor — the first lit frame starts a few ms later, no host change. (b) ask the host plan for a NEW optional `:session-info` key (e.g. a minimum queue) so the host keeps the target above it — needs a host-plan edit before host Phase 1. (c) set the ILW projector's lead to ≥ 45 ms by hand — the owner must remember. Blocks I3.
 
 Reply all ★, or name the ids you'd change.
+
+## Owner answers
+
+2026-12-15: all ★ (the owner). Every Q in this plan takes its ★ option.
