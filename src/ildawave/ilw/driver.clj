@@ -3,12 +3,10 @@
    board over ILW v1 (docs/ilw-contract.md has the rules S-1…S-10 cited
    here).
 
-   ILW wants an unbroken point stream at one fixed rate and never replies,
-   while the app hands over a frame per tick. So the session keeps a stream
-   cursor: each send tops the board's estimated queue up to the lead,
-   continuing the current frame where it left off, repeating it, and moving
-   to the newest frame only at a frame boundary, where its first point is
-   dark (host C-1). A frame never goes out cut short."
+   ILW wants an unbroken point stream at one fixed rate and never replies.
+   The driver is a buffered one (host §1.6a): :buffer-state reports the
+   pacer's estimate of the board's queue, the app sends a frame sized to
+   what is missing, and each frame goes out once, whole (S-5)."
   (:require [clojure.string :as str]
             [ildawave.ilw.board-api :as board-api]
             [ildawave.ilw.discovery :as discovery]
@@ -37,10 +35,6 @@
    points (ilw_protocol.c ILW_BLANK_TIMEOUT_US)."
   100)
 
-(def ^:const MIN_FPS
-  "Below this the app's sends come further apart than BOARD_BLANK_MS."
-  20)
-
 (def ^:const CLOSE_LOCK_MS
   "How long close! waits for a send in progress before it closes the
    socket under it (host C-4)."
@@ -50,20 +44,10 @@
   "Dark points at the centre, for the stream while the show is dark (S-6)."
   (vec (repeat pacing/BLOCK [0.0 0.0 0.0 0.0 0.0])))
 
-(def ^:const MIN_LEAD_MS
-  "The smallest buffer lead a projector may ask for; pacing raises any lead
-   to the board's start floor (W-5)."
-  20)
-
-(def ^:const MAX_LEAD_MS
-  "The largest buffer lead a projector may ask for: latency against
-   smoothness."
-  250)
-
 (def defaults
   "Every setting's default, merged in check-config. :web-port and
    :monitor-ms have no field: tests set them for the fake board."
-  {:port wire/DEFAULT_PORT :format :xyrgbi16 :lead-ms 60 :points-per-packet 80 :web-api? true
+  {:port wire/DEFAULT_PORT :format :xyrgbi16 :points-per-packet 80 :web-api? true
    :web-port board-api/WEB_PORT :monitor-ms board-api/MONITOR_MS})
 
 (def fields
@@ -72,8 +56,6 @@
    {:key :port :label "ILW port" :type :int :min 1 :max 65535 :default (:port defaults) :summary? true}
    {:key :format :label "Point format" :type :choice :default (:format defaults)
     :options [[:xyrgbi16 "16-bit colour + intensity"] [:xyrgbi8 "8-bit colour + intensity"]]}
-   {:key :lead-ms :label "Buffer lead (ms)" :type :int :min MIN_LEAD_MS :max MAX_LEAD_MS
-    :default (:lead-ms defaults)}
    {:key :points-per-packet :label "Points per packet" :type :int
     :min wire/MIN_POINTS_PER_PACKET :max wire/MAX_POINTS_PER_PACKET :default (:points-per-packet defaults)}
    {:key :web-api? :label "Read the board's settings" :type :boolean :default (:web-api? defaults)}])
@@ -81,16 +63,13 @@
 (defn- now-ns ^long [] (System/nanoTime))
 
 (defn- check-config [config]
-  (let [{:keys [host port format lead-ms points-per-packet web-api?] :as config} (merge defaults config)]
+  (let [{:keys [host port format points-per-packet web-api?] :as config} (merge defaults config)]
     (when-not (and (string? host) (not (str/blank? host)))
       (throw (ex-info "The board's address is missing" {:config config})))
     (when-not (and (int? port) (<= 1 port 65535))
       (throw (ex-info (str "ILW port must be 1–65535, not " (pr-str port)) {:config config})))
     (when-not (wire/formats format)
       (throw (ex-info (str "Unknown point format " (pr-str format)) {:config config})))
-    (when-not (and (int? lead-ms) (<= MIN_LEAD_MS lead-ms MAX_LEAD_MS))
-      (throw (ex-info (str "Buffer lead must be " MIN_LEAD_MS "–" MAX_LEAD_MS " ms, not " (pr-str lead-ms))
-                      {:config config})))
     (when-not (and (int? points-per-packet)
                    (<= wire/MIN_POINTS_PER_PACKET points-per-packet wire/MAX_POINTS_PER_PACKET))
       (throw (ex-info (str "Points per packet must be " wire/MIN_POINTS_PER_PACKET "–" wire/MAX_POINTS_PER_PACKET
@@ -119,11 +98,6 @@
 (defn- send-config! [session]
   (send-twice! session (:config-bytes session)))
 
-(defn- stream-of
-  "The stream cursor at frame's start, with no newer frame waiting."
-  [frame]
-  {:frame frame :n (count frame) :cursor 0 :next nil})
-
 (defn- cancelled! [ctx]
   (when-let [cancelled? (:cancelled? ctx)]
     (when (cancelled?)
@@ -136,7 +110,7 @@
    first value (board-api/board-info, or {} without the web API)."
   [config ctx pps100 board]
   (cancelled! ctx)
-  (let [{:keys [host port format lead-ms points-per-packet]} config
+  (let [{:keys [host port format points-per-packet]} config
         address (resolve-host host)
         _ (cancelled! ctx)
         rate (* 100 (long pps100))
@@ -149,10 +123,9 @@
                  :layout point-layout :buf buf :packet packet
                  :points-per-packet points-per-packet
                  :config-bytes config-bytes
-                 :rate rate :fps (:fps ctx)
-                 :pacer (pacing/make {:rate rate :lead-ms lead-ms})
+                 :rate rate
+                 :pacer (pacing/make {:rate rate})
                  :lock (ReentrantLock.) :closed? (atom false)
-                 :stream (atom (stream-of nil))
                  :state (atom {:lit? false :last-send-ns (now-ns) :points-sent 0 :datagrams 0
                                :clears 0 :reconfigs 0 :sends 0})
                  :board (atom board)}]
@@ -160,7 +133,7 @@
       (send-config! session)
       (swap! (:state session) assoc :last-send-ns (now-ns))
       (api/log :info logger (str "ILW to " host ":" port " at " rate " pts/s, "
-                                 (name format) ", lead " (:lead (:pacer session)) " points"))
+                                 (name format)))
       session
       (catch Throwable t
         (.close socket)
@@ -203,73 +176,76 @@
       (.setData packet (.array buf) 0 (.limit buf))
       (.send socket packet))))
 
-(defn- next-segments
-  "Take k points from the stream: [segments stream'], where segments are
-   [frame start end] runs. The current frame continues from its cursor and
-   repeats; a newer frame (:next) takes over at the current one's end."
-  [stream k]
-  (loop [k (long k)
-         frame (:frame stream)
-         n (long (:n stream))
-         cursor (long (:cursor stream))
-         newer (:next stream)
-         out []]
-    (if (zero? k)
-      [out (assoc stream :frame frame :n n :cursor cursor :next newer)]
-      (if (= cursor n)
-        (if newer
-          (recur k newer (long (count newer)) 0 nil out)
-          (recur k frame n 0 nil out))
-        (let [m (min k (- n cursor))]
-          (recur (- k m) frame n (+ cursor m) newer (conj out [frame cursor (+ cursor m)])))))))
+(defn- blank-segments
+  "k dark points at the centre, as [frame start end] runs of blank-frame."
+  [k]
+  (let [block (count blank-frame)]
+    (for [start (range 0 k block)]
+      [blank-frame 0 (min block (- (long k) (long start)))])))
+
+(defn- dark-at
+  "k dark copies of point's position."
+  [point k]
+  (let [[x y] point]
+    (vec (repeat k [x y 0.0 0.0 0.0]))))
+
+(defn- segments-for
+  "What goes out for frame with budget asked for: a lit frame once, whole;
+   [] as the budget's blanks. While the board hasn't started (the points
+   since the queue emptied are under the start floor), dark points pad the
+   run up to it (W-5), at the lit frame's last point. Returns [segments
+   points]."
+  [session frame budget]
+  (let [n (count frame)
+        pad (max 0 (- (pacing/start-floor (:rate session)) (pacing/run (:pacer session))))]
+    (if (pos? n)
+      (let [p (max 0 (- pad n))]
+        [(cond-> [[frame 0 n]] (pos? p) (conj [(dark-at (peek frame) p) 0 p])) (+ n p)])
+      (let [k (max pad (if (number? budget) (long budget) 0))]
+        [(blank-segments k) k]))))
 
 (defn- send-run!
-  "Top the board up to the lead from the stream. Returns [points datagrams]."
-  [session now]
-  (let [k (pacing/wanted (:pacer session) now)]
-    (if (zero? k)
+  "Send frame's run (segments-for). Returns [points datagrams]."
+  [session frame budget now]
+  (let [[segments points] (segments-for session frame budget)]
+    (if (zero? (long points))
       [0 0]
-      (let [[segments stream] (next-segments @(:stream session) k)
-            datagrams (wire/send-segments! (datagram-sender session) (:buf session) (:layout session)
+      (let [datagrams (wire/send-segments! (datagram-sender session) (:buf session) (:layout session)
                                            segments (:points-per-packet session))]
-        (reset! (:stream session) stream)
-        (pacing/sent! (:pacer session) k now)
-        [k datagrams]))))
+        (pacing/sent! (:pacer session) points now)
+        [points datagrams]))))
+
+(defn- check-open!
+  "Throw when the session can't send: closed, or the board restarted."
+  [session]
+  (when @(:closed? session)
+    (throw (ex-info "The ILW session is closed" {:reopen? true})))
+  (when-let [reason (:reopen-reason @(:board session))]
+    (throw (ex-info reason {:reopen? true}))))
 
 (defn send-frame!
-  "The driver's :send-frame!: tops the board's queue up to the lead."
-  [session frame]
+  "The driver's :send-frame!: frame once, as the host sized it (S-5), or
+   blanks for [] (S-6)."
+  [session frame ctx]
   (let [^ReentrantLock lock (:lock session)]
     (.lock lock)
     (try
-      (when @(:closed? session)
-        (throw (ex-info "The ILW session is closed" {})))
-      (when-let [reason (:reopen-reason @(:board session))]
-        (throw (ex-info reason {:reopen? true})))
+      (check-open! session)
       (let [now (now-ns)
             gap-ms (quot (- now (long (:last-send-ns @(:state session)))) 1000000)
             reconfig? (>= gap-ms OWN_GAP_MS)]
         (when (>= gap-ms BOARD_BLANK_MS)
-          ;; The board has emptied its queue by now, whatever the estimate says.
           (pacing/forget! (:pacer session)))
         (when reconfig?
           (send-config! session)
-          (reset! (:stream session) (stream-of blank-frame))
           (swap! (:state session) #(-> % (assoc :lit? false) (update :reconfigs inc))))
         (let [n (count frame)
-              lit? (:lit? @(:state session))
-              clear? (and lit? (zero? n))]
+              clear? (and (:lit? @(:state session)) (zero? n))]
           (when clear?
             (send-twice! session (wire/control-packet :clear-buffer))
             (pacing/forget! (:pacer session))
             (swap! (:state session) #(-> % (assoc :lit? false) (update :clears inc))))
-          (cond
-            (zero? n) (when-not (identical? blank-frame (:frame @(:stream session)))
-                        (reset! (:stream session) (stream-of blank-frame)))
-            lit? (swap! (:stream session) assoc :next frame)
-            ;; After dark, the blanks have no boundary worth keeping.
-            :else (reset! (:stream session) (stream-of frame)))
-          (let [[points datagrams] (send-run! session now)
+          (let [[points datagrams] (send-run! session frame (:point-budget ctx) now)
                 extra (+ (if reconfig? 2 0) (if clear? 2 0))]
             (swap! (:state session) #(-> % (assoc :lit? (pos? n) :last-send-ns now)
                                          (update :points-sent + points)
@@ -280,6 +256,19 @@
                :duration-us (api/scan-duration-us (max 1 (long points)) (:rate session))}))))
       (finally
         (.unlock lock)))))
+
+(defn buffer-state
+  "The driver's :buffer-state: the pacer's estimate (S-11), from atoms
+   only, no lock."
+  [session now-ns]
+  (check-open! session)
+  (pacing/buffer-state (:pacer session) now-ns))
+
+(defn session-info
+  "The driver's :session-info: the rate the board was opened at, after its
+   limit (D.2)."
+  [session]
+  {:scan-rate (:rate session)})
 
 (defn close!
   "The driver's :close!: two STOPs, then the socket closes (S-8). With a send
@@ -316,18 +305,16 @@
   [session]
   (let [{:keys [points-sent]} @(:state session)
         board @(:board session)
-        fps (:fps session)
+        {:keys [queued-points measured?]} (pacing/buffer-state (:pacer session) (now-ns))
         info (cond-> {:scan-rate (:rate session)
-                      :lead-ms (Math/round (/ (* 1000.0 (double (:lead (:pacer session)))) (double (:rate session))))
+                      :queued-pts queued-points
+                      :measured? measured?
                       :sent-pts points-sent}
                (:product board) (assoc :board (:product board))
                (:esp-fw board) (assoc :firmware (str (:esp-fw board) "/" (:rp-fw board)))
                (:accepted-pts board) (assoc :accepted-pts (:accepted-pts board))
                (:web-api board) (assoc :web-api (:web-api board)))
-        problem (or (:error board)
-                    (when (and (number? fps) (< (long fps) MIN_FPS))
-                      {:level :warning :message (str "ILW needs " MIN_FPS " fps or more; this projector runs at " fps)})
-                    (:warning board))]
+        problem (or (:error board) (:warning board))]
     (cond-> {:level :ok :info info}
       problem (merge problem))))
 
@@ -344,10 +331,12 @@
            :api 1
            :transport :network
            :fields fields
-           :capabilities {:scan-rate {:min 1000 :max 100000 :default 30000}
+           :capabilities {:scan-rate {:min 1000 :max (* 100 wire/MAX_PPS100) :default 30000}
                           :max-points-per-frame nil}
            :open open
-           :send-frame! (fn [session frame] (send-frame! session frame))
+           :send-frame! (fn [session frame ctx] (send-frame! session frame ctx))
+           :buffer-state (fn [session now-ns] (buffer-state session now-ns))
+           :session-info (fn [session] (session-info session))
            :close! (fn [session] (close! session))
            :status (fn [session] (status session))
            :describe (fn [config] (describe config))}

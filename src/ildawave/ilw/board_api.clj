@@ -168,15 +168,17 @@
   "The monitor's memory before its first poll: the board's count of
    accepted points (or nil) and the points the driver had sent."
   [accepted sent]
-  {:accepted accepted :sent sent :stuck 0 :misses 0 :deficit 0})
+  {:accepted accepted :sent sent :stuck 0 :misses 0 :deficit 0 :credit 0})
 
 (defn observe
   "The monitor's step (docs/ilw-contract.md D.3), pure: board' from the board atom's
    value, the monitor's memory m (monitor-memory), the
    points the driver has sent in all, and the poll (a status map, or nil
-   for no answer). Returns [board' m']; m' :deficit is the points sent
-   since the last poll that the board never accepted, when both counts
-   moved, else 0."
+   for no answer). Returns [board' m']. When both counts moved, m'
+   :deficit is the points sent since the last poll that the board never
+   accepted; more accepted than sent (points in flight at the last poll)
+   is :credit against the next deficit, so in-flight points never count
+   as lost."
   [board m sent poll]
   (if (nil? poll)
     (let [misses (inc (long (:misses m)))]
@@ -184,10 +186,11 @@
     (let [accepted (finite (:stream_ilw_samples poll))
           {prev :accepted prev-sent :sent stuck :stuck} m
           board (dissoc board :web-api)
-          deficit (if (and accepted prev prev-sent (> (long accepted) (long prev)) (> (long sent) (long prev-sent)))
-                    (max 0 (- (- (long sent) (long prev-sent)) (- (long accepted) (long prev))))
-                    0)
-          m (assoc m :misses 0 :accepted accepted :sent sent :deficit deficit)]
+          excess (when (and accepted prev prev-sent (> (long accepted) (long prev)) (> (long sent) (long prev-sent)))
+                   (+ (long (:credit m)) (- (- (long sent) (long prev-sent)) (- (long accepted) (long prev)))))
+          m (assoc m :misses 0 :accepted accepted :sent sent
+                   :deficit (if excess (max 0 (long excess)) 0)
+                   :credit (if excess (min 0 (long excess)) (:credit m)))]
       (cond
         (nil? accepted) [board m]
 

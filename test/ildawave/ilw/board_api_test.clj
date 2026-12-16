@@ -5,7 +5,7 @@
             [ildawave.ilw.board-api :as board-api]
             [ildawave.ilw.driver :as driver]
             [ildawave.ilw.fake-board :as fake]
-            [ildawave.ilw.test-support :refer [board-stop! ctx elapsed-ms stream!]]))
+            [ildawave.ilw.test-support :refer [board-stop! ctx elapsed-ms send! stream!]]))
 
 (defn- with-board* [opts web f]
   (let [b (fake/start! (assoc opts :web? true))]
@@ -86,7 +86,7 @@
   (let [obs (fn [board m sent poll] (board-api/observe board m sent poll))
         memory board-api/monitor-memory]
     (testing "accepted went up"
-      (is (= [{:accepted-pts 2000} {:accepted 2000 :sent 900 :misses 0 :stuck 0 :deficit 0}]
+      (is (= [{:accepted-pts 2000} {:accepted 2000 :sent 900 :misses 0 :stuck 0 :deficit 0 :credit -100}]
              (obs {} (memory 1000 0) 900 {:stream_ilw_samples 2000}))))
     (testing "accepted didn't move while the driver sent: once is nothing, twice is the error"
       (let [[b1 m1] (obs {} (memory 1000 0) 900 {:stream_ilw_samples 1000})
@@ -119,6 +119,13 @@
       (is (= 0 (deficit (memory 1000 5000) 65000 {:stream_ilw_samples 61000}))))
     (testing "more accepted than sent since (points in flight at the last poll): none, never negative"
       (is (= 0 (deficit (memory 1000 5000) 6000 {:stream_ilw_samples 2100}))))
+    (testing "points in flight at one poll are accepted by the next: a credit, never a deficit"
+      (let [[_ m1] (board-api/observe {} (memory 1000 5000) 6000 {:stream_ilw_samples 2100})
+            [_ m2] (board-api/observe {} m1 7000 {:stream_ilw_samples 3000})]
+        (is (= [0 -100] [(:deficit m1) (:credit m1)]))
+        (is (= [0 0] [(:deficit m2) (:credit m2)]))
+        (let [[_ m3] (board-api/observe {} m2 8000 {:stream_ilw_samples 3950})]
+          (is (= [50 0] [(:deficit m3) (:credit m3)])))))
     (testing "accepted didn't move: the stuck check's, not a deficit"
       (is (= 0 (deficit (memory 1000 5000) 6000 {:stream_ilw_samples 1000}))))
     (testing "nothing sent since: none"
@@ -159,7 +166,7 @@
   (with-board* {} {}
     (fn [b]
       (let [s (open! b {:monitor-ms 50} 30000)]
-        (driver/send-frame! s frame)
+        (send! s frame 900)
         (swap! (:web b) assoc :hang-ms 250)
         (Thread/sleep 120)
         (is (seq (monitor-threads)))

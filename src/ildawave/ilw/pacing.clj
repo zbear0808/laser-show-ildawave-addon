@@ -1,15 +1,16 @@
 (ns ildawave.ilw.pacing
   "An estimate of how many points are queued on the board, for a stream it
    plays at a fixed rate and never reports on (ILW has no replies). The
-   estimate drains at the rate since the last update and grows by every
-   point sent; each send tops it up to the lead. The idea is the Pangolin
-   add-on's FIFO estimate (pangolin.flashback.pacing), rewritten for a
-   point stream instead of whole frame copies.
+   estimate drains at the rate since the last update, grows by every point
+   sent, and loses what the board's web API says it never accepted
+   (corrected!). The host reads it as :buffer-state and sizes its frames
+   by it. The idea is the Pangolin add-on's FIFO estimate
+   (pangolin.flashback.pacing), rewritten for a point stream.
 
-   The lead never goes below start-floor: the board starts output only once
-   prefill-blocks blocks of 256 points have reached its output processor,
-   and holds a partial block back (ilw_protocol.c prefill_packets_for_pps
-   and feed_task), so a smaller lead would never start (W-5).")
+   The board starts output only once prefill-blocks blocks of 256 points
+   have reached its output processor, and holds a partial block back
+   (ilw_protocol.c prefill_packets_for_pps and feed_task), so the driver
+   pads a run to start-floor (W-5).")
 
 (set! *warn-on-reflection* true)
 
@@ -28,16 +29,10 @@
     (-> blocks (max 4) (min 12))))
 
 (defn start-floor
-  "The smallest lead at rate that always starts output: one block more than
+  "The fewest points at rate that always start output: one block more than
    the start threshold."
   ^long [rate]
   (* (inc (prefill-blocks rate)) BLOCK))
-
-(defn lead-points
-  "The lead at rate for lead-ms: rate × lead-ms, at least start-floor."
-  ^long [rate lead-ms]
-  (max (Math/round (/ (* (double rate) (double lead-ms)) 1000.0))
-       (start-floor rate)))
 
 (def ^:const CAPACITY
   "The board's ring of points (docs/ilw-contract.md A.3, ilw.c:50)."
@@ -46,11 +41,9 @@
 (def ^:private empty-queue {:fill 0.0 :at-ns nil :run 0 :measured-at-ns nil})
 
 (defn make
-  "A pacer for a stream played at rate pts/s, keeping about lead-ms
-   queued."
-  [{:keys [rate lead-ms]}]
+  "A pacer for a stream played at rate pts/s."
+  [{:keys [rate]}]
   {:rate (double rate)
-   :lead (lead-points rate lead-ms)
    :state (atom empty-queue)})
 
 (defn- drained [{:keys [rate]} {:keys [fill at-ns] :as st} now-ns]
@@ -64,12 +57,6 @@
   "The estimated number of points still queued at now-ns."
   ^double [pacer now-ns]
   (:fill (swap! (:state pacer) #(drained pacer % now-ns))))
-
-(defn wanted
-  "How many points to send at now-ns to bring the queue up to the lead: 0
-   when it is there already."
-  ^long [pacer now-ns]
-  (max 0 (long (Math/ceil (- (double (:lead pacer)) (fill pacer now-ns))))))
 
 (defn sent!
   "Record that points went out at now-ns."
