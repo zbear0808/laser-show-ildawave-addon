@@ -41,14 +41,16 @@
    :queued 0.0 :received 0 :started? false :prefill 4 :at-ns nil
    :last-points-ns nil :timeout-blanked? false
    :configs 0 :points-packets 0 :accepted 0 :dropped-full 0 :ignored 0 :underruns 0
-   :controls [] :log [] :samples [] :stops 0 :starts 0})
+   :controls [] :log [] :samples [] :stops 0 :starts 0
+   :drop-every nil :clock-ppm 0 :points-seen 0 :lost 0})
 
 (defn- drain
-  "Play the queue at the configured rate up to now-ns."
-  [{:keys [started? queued pps at-ns] :as st} now-ns]
+  "Play the queue at the configured rate, off by the crystal's clock-ppm,
+   up to now-ns."
+  [{:keys [started? queued pps at-ns clock-ppm] :as st} now-ns]
   (let [st (assoc st :at-ns now-ns)]
     (if (and started? at-ns)
-      (let [played (* (double pps) (/ (- (long now-ns) (long at-ns)) 1e9))
+      (let [played (* (double pps) (+ 1.0 (/ (double clock-ppm) 1e6)) (/ (- (long now-ns) (long at-ns)) 1e9))
             left (- (double queued) played)]
         (if (neg? left)
           (-> st (assoc :queued 0.0) (update :underruns inc))
@@ -144,26 +146,40 @@
         :else st))
     st))
 
-(defn- handle! [state ^bytes data n]
+(defn- points-datagram? [^ByteBuffer b n]
+  (and (>= (long n) 2) (= 0x49 (u8 b 0)) (= 2 (u8 b 1))))
+
+(defn- receive [st ^ByteBuffer b n now]
+  (let [st (-> st (drain now) (safety-check now))]
+    (if (or (< (long n) 2) (not= 0x49 (u8 b 0)))
+      (update st :ignored inc)
+      (let [type (u8 b 1)
+            st (update st :log conj (case type
+                                      1 :config
+                                      2 :points
+                                      3 ({0 :stop 1 :output-on 2 :output-off 3 :clear-buffer 4 :park}
+                                         (when (>= (long n) 3) (u8 b 2)) :control)
+                                      :unknown))]
+        (case type
+          1 (handle-config st b n now)
+          2 (handle-points st b n now)
+          3 (handle-control st b n)
+          (update st :ignored inc))))))
+
+(defn- handle!
+  "One datagram in; with :drop-every, every drop-every-th POINTS datagram
+   is lost on the way, as UDP loss, before the board sees it."
+  [state ^bytes data n]
   (let [now (System/nanoTime)
         b (doto (ByteBuffer/wrap data 0 n) (.order ByteOrder/LITTLE_ENDIAN))]
     (swap! state
-           (fn [st]
-             (let [st (-> st (drain now) (safety-check now))]
-               (if (or (< (long n) 2) (not= 0x49 (u8 b 0)))
-                 (update st :ignored inc)
-                 (let [type (u8 b 1)
-                       st (update st :log conj (case type
-                                                 1 :config
-                                                 2 :points
-                                                 3 ({0 :stop 1 :output-on 2 :output-off 3 :clear-buffer 4 :park}
-                                                    (when (>= (long n) 3) (u8 b 2)) :control)
-                                                 :unknown))]
-                   (case type
-                     1 (handle-config st b n now)
-                     2 (handle-points st b n now)
-                     3 (handle-control st b n)
-                     (update st :ignored inc)))))))))
+           (fn [{:keys [drop-every] :as st}]
+             (if (points-datagram? b n)
+               (let [st (update st :points-seen inc)]
+                 (if (and drop-every (zero? (mod (long (:points-seen st)) (long drop-every))))
+                   (update st :lost inc)
+                   (receive st b n now)))
+               (receive st b n now))))))
 
 (defn- json-str [v]
   (str "\"" (-> (str v) (.replace "\\" "\\\\") (.replace "\"" "\\\"")) "\""))
@@ -219,11 +235,16 @@
 (defn start!
   "Start a fake board on 127.0.0.1 and an ephemeral UDP port.
    opts: :rate-limit, the board's scanner limit (pts/s); :web?, serve the
-   web API too (web-port)."
+   web API too (web-port); :drop-every n, lose every nth POINTS datagram
+   (UDP loss); :clock-ppm, the board's crystal that much fast (or slow,
+   negative)."
   ([] (start! {}))
-  ([{:keys [rate-limit web?]}]
+  ([{:keys [rate-limit web? drop-every clock-ppm]}]
    (let [socket (DatagramSocket. 0 (InetAddress/getLoopbackAddress))
-         state (atom (cond-> (initial-state) rate-limit (assoc :rate-limit rate-limit)))
+         state (atom (cond-> (initial-state)
+                       rate-limit (assoc :rate-limit rate-limit)
+                       drop-every (assoc :drop-every drop-every)
+                       clock-ppm (assoc :clock-ppm clock-ppm)))
          web (atom {:ilw-enabled? true :ilw-port (.getLocalPort socket) :rate-limit rate-limit})
          http (when web? (start-http! state web))
          running (atom true)
@@ -257,10 +278,15 @@
   (let [now (System/nanoTime)]
     (swap! (:state board) #(-> % (drain now) (safety-check now)))))
 
+(defn queued
+  "The points in the board's ring now, the truth the driver estimates."
+  ^long [board]
+  (long (:queued (snapshot board))))
+
 (defn reset-board!
   "Power-cycle: everything forgotten, as after a reboot."
   [board]
-  (swap! (:state board) (fn [st] (merge (initial-state) (select-keys st [:rate-limit])))))
+  (swap! (:state board) (fn [st] (merge (initial-state) (select-keys st [:rate-limit :drop-every :clock-ppm])))))
 
 (defn stop! [board]
   (reset! (:running board) false)

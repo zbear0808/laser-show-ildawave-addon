@@ -39,7 +39,11 @@
   (max (Math/round (/ (* (double rate) (double lead-ms)) 1000.0))
        (start-floor rate)))
 
-(def ^:private empty-queue {:fill 0.0 :at-ns nil})
+(def ^:const CAPACITY
+  "The board's ring of points (docs/ilw-contract.md A.3, ilw.c:50)."
+  16384)
+
+(def ^:private empty-queue {:fill 0.0 :at-ns nil :run 0 :measured-at-ns nil})
 
 (defn make
   "A pacer for a stream played at rate pts/s, keeping about lead-ms
@@ -70,8 +74,35 @@
 (defn sent!
   "Record that points went out at now-ns."
   [pacer points now-ns]
-  (swap! (:state pacer) (fn [st] (update (drained pacer st now-ns) :fill + (double points))))
+  (swap! (:state pacer) (fn [st] (-> (drained pacer st now-ns)
+                                     (update :fill + (double points))
+                                     (update :run + (long points)))))
   nil)
+
+(defn corrected!
+  "Take deficit points the board never accepted (UDP loss, a full ring)
+   off the estimate at now-ns, and mark it measured."
+  [pacer deficit now-ns]
+  (swap! (:state pacer) (fn [st] (-> (drained pacer st now-ns)
+                                     (update :fill #(max 0.0 (- (double %) (max 0.0 (double deficit)))))
+                                     (assoc :measured-at-ns now-ns))))
+  nil)
+
+(defn run
+  "The points sent since the queue last emptied: once they reach
+   start-floor the board is playing."
+  ^long [pacer]
+  (:run @(:state pacer)))
+
+(defn buffer-state
+  "The host's :buffer-state at now-ns: the estimate, whole and within the
+   ring, measured once a poll has corrected it since the queue emptied."
+  [pacer now-ns]
+  (let [st (swap! (:state pacer) #(drained pacer % now-ns))]
+    {:queued-points (min CAPACITY (Math/round (double (:fill st))))
+     :capacity-points CAPACITY
+     :scan-rate (long (:rate pacer))
+     :measured? (some? (:measured-at-ns st))}))
 
 (defn forget!
   "Forget the estimate: the board emptied its queue (a CLEAR, or its own
