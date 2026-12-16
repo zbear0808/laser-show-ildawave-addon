@@ -295,13 +295,15 @@
 
 (defn- estimate-error
   "How far the driver's estimate is from the fake's ring, after streaming
-   ms through the host's pull loop against board."
+   ms through the host's pull loop against board, and 10 ms for the fake
+   to take the last datagrams."
   [board ms]
   (let [s (driver/open {:host "127.0.0.1" :port (fake/port board) :web-port (fake/web-port board)
                         :monitor-ms 150}
                        (ctx 30000))]
     (try
       (stream! s ms (constantly (ramp 500 1.0)))
+      (Thread/sleep 10)
       (let [{:keys [queued-points measured?]} (driver/buffer-state s (System/nanoTime))
             truth (fake/queued board)]
         {:error (Math/abs (- (long queued-points) truth)) :measured? measured?
