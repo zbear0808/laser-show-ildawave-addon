@@ -134,3 +134,11 @@ Reply all ★, or name the ids you'd change.
 ## Owner answers
 
 2026-12-15: all ★ (the owner). Every Q in this plan takes its ★ option.
+
+## As built (2026-12-15, branch buffered-output/impl, against host master 4a0afb5c)
+
+- **I0.** Pins recorded on today's code before any change: `driver-test`, `pacing-test`, `board-api-test` green (20 tests, 127 assertions). The push-path goldens then changed on purpose in I2 (W-4 now: each point once, the first send padded to the floor). `sender_vectors.edn` and the fake's firmware rules untouched.
+- **I1** (33e16f4). `pacing/corrected!`, `buffer-state`, `run`, `CAPACITY` 16,384. `observe` emits `:deficit`; **deviation:** a negative difference is kept as `:credit` against the next deficit, and the sent count is read before the GET, because the plan's per-poll formula counted points in flight at one poll as lost at the next (seen: an estimate 1,200–3,400 points low after 10 s with no loss). Monitor polls every `MONITOR_LIT_MS` 500 while lit (Q3 ★). Fake: `:drop-every`, `:clock-ppm`, `queued`, `:lost`. Red runs: `No such var: pacing/buffer-state`; `monitor-deficit-table-test` 5 failures.
+- **I2–I3** (bd1b0d0…, d40d09d). 3-arg `send-frame!` sends each frame once; `:buffer-state` (throws `{:reopen? true}` closed or restarted), `:session-info {:scan-rate}`, max 200,000 (Q1 ★); `:lead-ms` field, `MIN_LEAD_MS`, `MAX_LEAD_MS`, `lead-points`, `wanted`, the stream cursor and `next-segments` gone. Start-floor pad (Q4 ★): lit runs padded with dark copies of the frame's last point, `[]` sends `max(budget, floor − run)` blanks (Q2 ★). Red run: `No such var: driver/buffer-state` (test_support). **Deviation:** `MIN_FPS` and its status warning removed: under pull the host's sends no longer follow fps. `huge-frame-plays-whole-test` now 12,000 points: a frame longer than the ring (16,384) on a stopped board is dropped by the firmware, and the driver no longer paces it.
+- Tests: the add-on's 48 tests green against the host ref, kondo 0/0, reflection 0. `estimate-tracks-lossy-board-test` measured error 187–466 against its 600 bound (6 runs).
+- **Open:** no `:max-points-per-frame`, so a host frame longer than `capacity − queued` (host §1.6a: filling never shortens a frame) can overflow the ring; drift isn't corrected (E). Hardware check of both goes on the README checklist.
