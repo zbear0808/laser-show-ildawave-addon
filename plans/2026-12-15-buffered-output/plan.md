@@ -3,7 +3,7 @@
 **Status:** Proposed (2026-12-15)   **Last verified against:** bf4f22f
 **Depends on:** host 2026-12-15-buffered-output/0 (contract doc), host 2026-12-15-buffered-output/1 (lane `engine`) (host repo `laser-idn-project`)   **Supersedes:** none   **Related findings:** brief-plans.md "ILW" (host repo, same folder)
 
-Tier 2: the driver map (output API 1) and the driver lifecycle change. The host plan owns the contract's final shape; where it lands differently from the sketch in `brief-plans.md`, this plan follows the host and is edited in place.
+Tier 2: the driver map (the output API) and the driver lifecycle change. The host plan owns the contract's final shape; where it lands differently from the sketch in `brief-plans.md`, this plan follows the host and is edited in place.
 
 ## Start here
 Last reconciled with host plan 476df1ea (`plans/2026-12-15-buffered-output/plan.md` §7.1). Nothing built. Read `docs/ilw-contract.md` (A.4, B S-5/S-6/S-7, D.1, D.3, E), then the host plan's §7.1 contract. Next is **I0** (contract doc + pins), which can start once host Phase 0 has committed the contract to `docs/OUTPUT_DRIVERS.md`; I1–I3 need host Phase 1 (lane `engine`) on the host `master` the `:dev` alias reads (AGENTS.md § Commands). The host fills short frames by whole copies (host Q4 ★); if the owner answers host Q4 (b), I2's "send once" must keep `next-segments`' repeat.
