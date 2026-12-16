@@ -60,6 +60,14 @@
     :min wire/MIN_POINTS_PER_PACKET :max wire/MAX_POINTS_PER_PACKET :default (:points-per-packet defaults)}
    {:key :web-api? :label "Read the board's settings" :type :boolean :default (:web-api? defaults)}])
 
+(def ^:const MAX_FRAME_POINTS
+  "The longest frame the board always takes: its ring (pacing/CAPACITY,
+   docs/ilw-contract.md A.3), which a frame sent to a stopped board must
+   fit, since a datagram that doesn't fit is dropped. Nothing is reserved:
+   the start-floor pad only lengthens a frame shorter than the floor, and
+   [] sends only blanks."
+  pacing/CAPACITY)
+
 (defn- now-ns ^long [] (System/nanoTime))
 
 (defn- check-config [config]
@@ -191,7 +199,8 @@
 
 (defn- segments-for
   "What goes out for frame with budget asked for: a lit frame once, whole;
-   [] as the budget's blanks. While the board hasn't started (the points
+   [] as the budget's blanks (none for a nil budget, the host's push
+   pacing). While the board hasn't started (the points
    since the queue emptied are under the start floor), dark points pad the
    run up to it (W-5), at the lit frame's last point. Returns [segments
    points]."
@@ -201,7 +210,7 @@
     (if (pos? n)
       (let [p (max 0 (- pad n))]
         [(cond-> [[frame 0 n]] (pos? p) (conj [(dark-at (peek frame) p) 0 p])) (+ n p)])
-      (let [k (max pad (long budget))]
+      (let [k (if budget (max pad (long budget)) pad)]
         [(blank-segments k) k]))))
 
 (defn- send-run!
@@ -266,9 +275,10 @@
 
 (defn session-info
   "The driver's :session-info: the rate the board was opened at, after its
-   limit (D.2)."
+   limit (D.2), and the longest frame it takes (MAX_FRAME_POINTS), so the
+   host cuts a longer one."
   [session]
-  {:scan-rate (:rate session)})
+  {:scan-rate (:rate session) :max-points-per-frame MAX_FRAME_POINTS})
 
 (defn close!
   "The driver's :close!: two STOPs, then the socket closes (S-8). With a send

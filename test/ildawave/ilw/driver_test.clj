@@ -28,6 +28,11 @@
   (vec (cons [-1.0 0.0 0.0 0.0 0.0]
              (for [i (range 1 n)] [(- (/ (* 2.0 i) n) 1.0) 0.5 colour colour colour]))))
 
+(defn- marked
+  "n points, dark first, all at x = mark, lit."
+  [n mark]
+  (vec (cons [mark 0.0 0.0 0.0 0.0] (repeat (dec n) [mark 0.0 1.0 1.0 1.0]))))
+
 (defn- x-of [point] (api/scale-xy (first point) :s16))
 
 (deftest open-sends-two-configs-then-points-test
@@ -157,16 +162,54 @@
           (is (= accepted (:accepted st)))))
       (finally (driver/close! s)))))
 
-(deftest huge-frame-plays-whole-test
-  (let [f (ramp 12000 1.0)
+(deftest ring-sized-frame-plays-whole-test
+  (let [f (ramp driver/MAX_FRAME_POINTS 1.0)
         g (ramp 300 0.5)
         s (open! {} (ctx 100000))]
     (try
-      (send! s f 12000)
+      (is (= 16384 (:max-points-per-frame (driver/session-info s))) "the ring, A.3")
+      (send! s f driver/MAX_FRAME_POINTS)
       (stream! s 350 (constantly g))
-      (let [xs (mapv first (:samples (settle)))]
-        (is (= (map x-of f) (take 12000 xs)) "all of it, in order")
-        (is (= (map x-of g) (take 300 (drop 12000 xs))) "then the newest frame"))
+      (let [{:keys [samples dropped-full]} (settle)
+            xs (mapv first samples)]
+        (is (zero? dropped-full))
+        (is (= (map x-of f) (take 16384 xs)) "all of it, in order")
+        (is (= (map x-of g) (take 300 (drop 16384 xs))) "then the newest frame"))
+      (finally (driver/close! s)))))
+
+(deftest longer-frame-is-cut-to-the-ring-test
+  (let [f (ramp 20000 1.0)
+        s (open! {} (ctx 100000))]
+    (try
+      (send! s f 20000)
+      (let [{:keys [samples dropped-full]} (settle)
+            cut (api/cut-frame f driver/MAX_FRAME_POINTS)]
+        (is (zero? dropped-full) "the host cut it, so the board drops nothing")
+        (is (= 16384 (count cut) (count samples)))
+        (is (= (map x-of cut) (map first samples))))
+      (finally (driver/close! s)))))
+
+(deftest ring-sized-frames-stream-without-a-drop-test
+  (let [s (open! {} (ctx 100000))]
+    (try
+      (stream! s 600 (constantly (ramp driver/MAX_FRAME_POINTS 1.0)))
+      (let [{:keys [dropped-full samples]} (settle)]
+        (is (zero? dropped-full))
+        (is (zero? (mod (count samples) driver/MAX_FRAME_POINTS)) "each frame whole")
+        (is (< 1 (quot (count samples) driver/MAX_FRAME_POINTS))))
+      (finally (driver/close! s)))))
+
+(deftest dark-without-a-budget-test
+  (let [s (open!)]
+    (try
+      (send! s (marked 1300 0.5) 1300)
+      (testing "the host's recovery and dark tail send [] with no :point-budget"
+        (let [now (System/nanoTime)]
+          (driver/send-frame! s [] {:tick nil :rendered-at-ns now :present-at-ns now :point-budget nil})
+          (driver/send-frame! s [] {:tick nil :rendered-at-ns now :present-at-ns now :point-budget nil})))
+      (let [{:keys [samples log]} (settle)]
+        (is (= 2 (count (filter #{:clear-buffer} log))))
+        (is (= (+ 1300 1280) (count samples)) "the floor's blanks, then nothing more"))
       (finally (driver/close! s)))))
 
 (deftest close-sends-two-stops-test
@@ -218,11 +261,6 @@
   (is (thrown-with-msg? clojure.lang.ExceptionInfo #"point format" (open! {:format :full16} (ctx))))
   (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Stopped while opening"
                         (open! {} (assoc (ctx) :cancelled? (constantly true))))))
-
-(defn- marked
-  "n points, dark first, all at x = mark, lit."
-  [n mark]
-  (vec (cons [mark 0.0 0.0 0.0 0.0] (repeat (dec n) [mark 0.0 1.0 1.0 1.0]))))
 
 (deftest pull-sends-each-frame-once-test
   (testing "B-3: each point of a frame reaches the wire once, the newest frame at once"
@@ -288,7 +326,7 @@
     (try
       (let [s (driver/open {:host "127.0.0.1" :port (fake/port b) :web-port (fake/web-port b)} (ctx 30000))]
         (try
-          (is (= {:scan-rate 25000} ((:session-info driver/driver) s)))
+          (is (= {:scan-rate 25000 :max-points-per-frame 16384} ((:session-info driver/driver) s)))
           (is (= 25000 (:scan-rate ((:buffer-state driver/driver) s (System/nanoTime)))))
           (finally (driver/close! s))))
       (finally (fake/stop! b)))))

@@ -54,7 +54,7 @@ At low power, with a beam stop:
 6. A projector at 30 k against a board limit of 25 k: the card warns; no cut lines.
 7. One hour of unbroken lit output at 30 k: note any flicker (an underrun) and the delay against a beat, at the start and the end (clock drift, `docs/ilw-contract.md` E).
 8. Wi-Fi: the same at 8-bit and 64 points a packet; the card's queued points stay near the Lead (the monitor's loss correction, `docs/ilw-contract.md` D.3).
-9. One very long frame (an ILDA file of more than 16,000 points) at 30 k: it plays whole, with no dropped part.
+9. One very long frame (an ILDA file of more than 16,384 points) at 30 k: Laser Show cuts it to the board's 16,384, and that part plays with no dropped piece.
 
 ## How it works
 
