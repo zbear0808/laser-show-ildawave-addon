@@ -53,7 +53,8 @@ At low power, with a beam stop:
 5. Rebooting the board while streaming: output comes back by itself within about 5 s of the board being on the network.
 6. A projector at 30 k against a board limit of 25 k: the card warns; no cut lines.
 7. One hour of unbroken lit output at 30 k: note any flicker (an underrun) and the delay against a beat, at the start and the end (clock drift, `docs/ilw-contract.md` E).
-8. Wi-Fi: the same at 8-bit and 64 points a packet.
+8. Wi-Fi: the same at 8-bit and 64 points a packet; the card's queued points stay near the Lead (the monitor's loss correction, `docs/ilw-contract.md` D.3).
+9. One very long frame (an ILDA file of more than 16,000 points) at 30 k: it plays whole, with no dropped part.
 
 ## How it works
 
