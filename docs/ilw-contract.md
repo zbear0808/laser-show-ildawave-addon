@@ -91,11 +91,12 @@ The JSON is written by `snprintf`, flat except `active`. The board's own page po
 | **S-2** | The rate on the wire is `round(rate / 100)`, where rate is `ctx :scan-rate`, lowered to `floor(rate_limit / 100) × 100` when the web API gave a limit. The session's effective rate is that value × 100, and the pacer and `:duration-us` use it. |
 | **S-3** | Points are encoded by `laser-show.output.api/encode-points!` with `{:byte-order :little :fields [[:x :s16] [:y :s16] [:r T] [:g T] [:b T] [:i T]]}`, T `:u16` (XYRGBI16) or `:u8` (XYRGBI8). `:i` is max(r, g, b), and 0 on a dark point (`docs/OUTPUT_DRIVERS.md` E-3). |
 | **S-4** | A POINTS datagram carries at most `:points-per-packet` points (16–120, default 80): at most 3 + 120 × 12 = 1,443 bytes, under a 1,500-byte MTU. Points flow across frame and copy boundaries; only the last datagram of a send may be short. |
-| **S-5** | Each send tops the estimated queue up to the lead (D.1) from a **stream cursor**: the current frame continues where it left off and repeats; a newer frame takes over only at the current one's end, where its first point is dark (host C-1). A frame is never cut. |
-| **S-6** | `[]` after a lit send: CONTROL CLEAR_BUFFER twice, the pacer forgets its estimate, then blank points at (0, 0) paced to the lead. Every later `[]`: blank points paced to the lead. The next lit frame starts at once. |
+| **S-5** | The driver is a buffered one (host `docs/OUTPUT_DRIVERS.md` §1.6a): the app sizes each frame to what the queue is missing, repeating it whole, and the driver sends it **once**, whole, in order. A newer frame starts at once, at its dark first point (host C-1). While the board hasn't started (fewer than the start floor sent since its queue emptied, D.1), the run is padded with dark points at the frame's last point up to the floor (W-5). |
+| **S-6** | `[]` after a lit send: CONTROL CLEAR_BUFFER twice, the pacer forgets its estimate, then blank points at (0, 0): the app's budget of them, and at least what pads the run to the start floor. Every later `[]`: the same. The next lit frame starts at once. |
 | **S-7** | When the driver's own last send is 400 ms or more old (an app stall; the board may have timed out, A.4), the session's CONFIG goes out again, twice, before the points. Never because the board stopped taking points: the board's own Stop holds. A gap of 100 ms or more makes the pacer forget its estimate (the board emptied its queue). OUTPUT_ON is never sent (A.4). |
 | **S-8** | `:close!`: CONTROL STOP twice, then the socket closes. If a send is stuck, close the socket first and send the STOPs from a short-lived socket (as `src/laser_show/output/lsps.clj:208-235` does). |
 | **S-9** | Only the streaming thread sends UDP. The monitor thread does HTTP GETs and writes the session's atoms (`docs/OUTPUT_DRIVERS.md` §1.10, C-11). |
+| **S-11** | `:buffer-state` is the pacer's estimate (D.1) as `{:queued-points :capacity-points 16384 :scan-rate :measured?}`, read from the session's atoms with no lock and no I/O; it throws `{:reopen? true}` once the session is closed or the board restarted (D.3). `:session-info` is `{:scan-rate}`, the rate opened (S-2). |
 | **S-10** | HTTP: connect and read timeouts 300 ms each; at most one request in flight per session; never on the streaming thread except the two preflight GETs in `:open`. |
 
 ### B.1 Byte examples
@@ -127,8 +128,8 @@ A rate of 30,303 pts/s goes out as 303 (`2F 01`) and runs at 30,300. With a boar
 - **W-1.** Every datagram is one of: a 7-byte CONFIG, a 3-byte CONTROL, or `3 + n × size` bytes with 1 ≤ n ≤ `:points-per-packet`.
 - **W-2.** In a session, CONFIGs are the first two datagrams, and later ones come only in pairs after an own gap of 400 ms or more.
 - **W-3.** A lit point reaches the board only from `:send-frame!` with a non-empty frame; blank points have r g b i = 0.
-- **W-4.** The board decodes a frame's points in order, the whole frame each time; a newer frame starts at a multiple of the old one's length.
-- **W-5.** The pacer's lead is never below `(prefill(rate) + 1) × 256` points, so output always starts (A.4).
+- **W-4.** The board decodes a frame's points in order, each point once (copies are the app's); a newer frame starts right after.
+- **W-5.** A run (the points since the queue emptied) is padded with dark points to `(prefill(rate) + 1) × 256`, so output always starts (A.4); padding comes only before that.
 - **W-6.** The last datagrams of a session are two STOPs.
 
 ## C. The pin
@@ -145,15 +146,25 @@ Committed before the codec existed:
 
 ### D.1 Pacing (`ildawave.ilw.pacing`, `pacing-test`)
 
-`lead = max(round(rate × lead-ms / 1000), start-floor(rate))`, `start-floor = (prefill + 1) × 256` (A.4).
+`start-floor = (prefill + 1) × 256` (A.4).
 
-| Rate | prefill | start floor | Lead at 60 ms |
-|---|---|---|---|
-| 10,000 | 4 | 1,280 | **1,280** (128 ms) |
-| 30,000 | 4 | 1,280 | 1,800 |
-| 100,000 | 12 | 3,328 | 6,000 |
+| Rate | prefill | start floor |
+|---|---|---|
+| 10,000 | 4 | 1,280 (128 ms) |
+| 30,000 | 4 | 1,280 (43 ms) |
+| 100,000 | 12 | 3,328 |
 
-Each send sends `ceil(lead − estimated fill)` points (none when the queue is there already). At 30,000 pts/s and 60 fps that is 1,800 on the first send, then about 500 a tick, 7 datagrams of 80 points. `:duration-us` is the time of the points sent; `nil` for `[]`. The app must call at 20 fps or more, or its sends come further apart than the board's 100 ms timeout (the status warns).
+The estimate drains at the rate by the computer's clock, grows by each point sent, and loses each poll's deficit (D.3). `:buffer-state` (S-11) at 30,000 pts/s (`pacing-test/buffer-state-table-test`):
+
+| Situation | `:queued-points`, `:measured?` |
+|---|---|
+| just opened, nothing sent | 0, false |
+| 1,800 sent 20 ms ago, no poll yet | 1,200, false |
+| a poll's deficit of 80 | 1,120, true |
+| a deficit larger than the estimate | 0, never negative |
+| after `[]` (CLEAR) | 0, false |
+
+At the app's 30 ms lead (900 points): the first lit send is 900 points plus 380 dark (the floor); then a send of about what played since. `:duration-us` is the time of the points sent; `nil` for `[]`.
 
 ### D.2 Open, with the web API (`board-api-test/preflight-table-test`)
 
@@ -170,9 +181,9 @@ Each send sends `ceil(lead − estimated fill)` points (none when the queue is t
 | no `rate_limit` key (older firmware), or one that isn't a finite number | CONFIG at the projector's rate; `:warning` "This firmware doesn't report its rate limit" |
 | `:web-api? false` | CONFIG at the projector's rate; `:ok`; no request, no monitor |
 
-### D.3 The monitor (`board-api-test/monitor-table-test`), every 2 s
+### D.3 The monitor (`board-api-test/monitor-table-test`, `monitor-deficit-table-test`), every 500 ms while lit, 2 s while dark
 
-It compares `stream_ilw_samples` with the points the driver sent since the last poll.
+It compares `stream_ilw_samples` with the points the driver sent since the last poll, the sent count read before the request. When both moved, sent − accepted is the **deficit** the pacer takes off its estimate (UDP loss, a full ring); accepted more than sent (points in flight at the last poll) is a credit against the next deficit, so in-flight points are never counted lost.
 
 | Poll sees | Then |
 |---|---|
@@ -195,7 +206,7 @@ Another unit's reply is left out; so is a board whose web API says ILW is off; a
 
 ## E. Known limits
 
-- **Clock drift (*unverified*).** The estimate drains by the computer's clock, the board by its own crystal. At 50 ppm between them (typical crystals are ±10–30 ppm each) and 30,000 pts/s the estimate is off by 1.5 points a second: a faster board empties a 1,800-point lead in about 20 minutes of unbroken lit output, then underruns in bursts; a slower one gains about 180 ms of latency an hour. Every dark moment resets it (S-6's CLEAR). The board's status can't show its buffer while ILW streams (A.4).
+- **Clock drift (*unverified*).** The estimate drains by the computer's clock, the board by its own crystal. At 50 ppm between them (typical crystals are ±10–30 ppm each) and 30,000 pts/s the estimate is off by 1.5 points a second: a faster board empties a 900-point lead in about 10 minutes of unbroken lit output, then underruns in bursts; a slower one gains about 180 ms of latency an hour. D.3's correction takes out lost points, not drift: the board reports what it accepted, not what it played. Every dark moment resets it (S-6's CLEAR). The board's status can't show its buffer while ILW streams (A.4).
 - **Flash writes (A.2 step 3).** Each session's first CONFIG after IDN or Ether Dream used the board writes its output processor's flash once.
 - **UDP loss** is a gap in the stream nobody sees: a cut line, and a jump the galvos follow. Use Ethernet, or 8-bit colour with fewer points a packet on Wi-Fi.
 - **Two cards for one board** after Scan: the app's IDN card and this ILW card. Turn on one of them.

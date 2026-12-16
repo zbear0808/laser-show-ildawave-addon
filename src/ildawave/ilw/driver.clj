@@ -201,7 +201,7 @@
     (if (pos? n)
       (let [p (max 0 (- pad n))]
         [(cond-> [[frame 0 n]] (pos? p) (conj [(dark-at (peek frame) p) 0 p])) (+ n p)])
-      (let [k (max pad (if (number? budget) (long budget) 0))]
+      (let [k (max pad (long budget))]
         [(blank-segments k) k]))))
 
 (defn- send-run!
