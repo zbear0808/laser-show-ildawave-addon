@@ -1,5 +1,4 @@
 {:id :ildawave/addon
  :name "ILDAWaveX16 (ILW)"
  :version "0.1.0"
- :api 1
  :drivers [ildawave.ilw.driver/driver]}

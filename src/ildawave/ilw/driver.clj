@@ -40,10 +40,6 @@
    socket under it (host C-4)."
   100)
 
-(def ^:private blank-frame
-  "Dark points at the centre, for the stream while the show is dark (S-6)."
-  (vec (repeat pacing/BLOCK [0.0 0.0 0.0 0.0 0.0])))
-
 (def defaults
   "Every setting's default, merged in check-config. :web-port and
    :monitor-ms have no field: tests set them for the fake board."
@@ -184,42 +180,23 @@
       (.setData packet (.array buf) 0 (.limit buf))
       (.send socket packet))))
 
-(defn- blank-segments
-  "k dark points at the centre, as [frame start end] runs of blank-frame."
-  [k]
-  (let [block (count blank-frame)]
-    (for [start (range 0 k block)]
-      [blank-frame 0 (min block (- (long k) (long start)))])))
-
-(defn- dark-at
-  "k dark copies of point's position."
-  [point k]
-  (let [[x y] point]
-    (vec (repeat k [x y 0.0 0.0 0.0]))))
-
-(defn- segments-for
-  "What goes out for frame with budget asked for: a lit frame once, whole;
-   [] as the budget's blanks (none for a nil budget, the host's push
-   pacing). While the board hasn't started (the points
-   since the queue emptied are under the start floor), dark points pad the
-   run up to it (W-5), at the lit frame's last point. Returns [segments
-   points]."
-  [session frame budget]
-  (let [n (count frame)
-        pad (max 0 (- (pacing/start-floor (:rate session)) (pacing/run (:pacer session))))]
-    (if (pos? n)
-      (let [p (max 0 (- pad n))]
-        [(cond-> [[frame 0 n]] (pos? p) (conj [(dark-at (peek frame) p) 0 p])) (+ n p)])
-      (let [k (if budget (max pad (long budget)) pad)]
-        [(blank-segments k) k]))))
-
 (defn- send-run!
-  "Send frame's run (segments-for). Returns [points datagrams]."
-  [session frame budget now]
-  (let [[segments points] (segments-for session frame budget)]
-    (if (zero? (long points))
+  "Send the host frame once. If the board needs more points to start,
+   finish the run with dark records at its last position (S-5), or at
+   centre for an empty frame (S-6). Returns [points datagrams]."
+  [session frame n budget now]
+  (let [n (long n)
+        floor-left (- (pacing/start-floor (:rate session)) (pacing/run (:pacer session)))
+        points (max n floor-left (if (and (zero? n) budget) (long budget) 0))
+        blanks (- points n)]
+    (if (zero? points)
       [0 0]
-      (let [datagrams (wire/send-segments! (datagram-sender session) (:buf session) (:layout session)
+      (let [segments (cond-> []
+                       (pos? n) (conj [frame 0 n])
+                       (pos? blanks) (conj (wire/dark-segment (:layout session) blanks
+                                                              (if (pos? n) (api/x frame (dec n)) 0.0)
+                                                              (if (pos? n) (api/y frame (dec n)) 0.0))))
+            datagrams (wire/send-segments! (datagram-sender session) (:buf session) (:layout session)
                                            segments (:points-per-packet session))]
         (pacing/sent! (:pacer session) points now)
         [points datagrams]))))
@@ -248,13 +225,13 @@
         (when reconfig?
           (send-config! session)
           (swap! (:state session) #(-> % (assoc :lit? false) (update :reconfigs inc))))
-        (let [n (count frame)
+        (let [n (api/point-count frame)
               clear? (and (:lit? @(:state session)) (zero? n))]
           (when clear?
             (send-twice! session (wire/control-packet :clear-buffer))
             (pacing/forget! (:pacer session))
             (swap! (:state session) #(-> % (assoc :lit? false) (update :clears inc))))
-          (let [[points datagrams] (send-run! session frame (:point-budget ctx) now)
+          (let [[points datagrams] (send-run! session frame n (:point-budget ctx) now)
                 extra (+ (if reconfig? 2 0) (if clear? 2 0))]
             (swap! (:state session) #(-> % (assoc :lit? (pos? n) :last-send-ns now)
                                          (update :points-sent + points)
@@ -338,7 +315,6 @@
   (cond-> {:id :ildawave/ilw
            :name "ILDAWaveX16 ILW (UDP)"
            :short-name "ILW"
-           :api 1
            :transport :network
            :fields fields
            :capabilities {:scan-rate {:min 1000 :max (* 100 wire/MAX_PPS100) :default 30000}

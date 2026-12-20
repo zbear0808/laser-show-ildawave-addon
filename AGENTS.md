@@ -1,6 +1,6 @@
 # ILDAWave add-on: agent instructions
 
-A Laser Show add-on (output API 1) whose driver `:ildawave/ilw` streams to ILDAWaveX16 V2 and V1 boards over ILW, the board's own UDP protocol. The contract is `docs/ilw-contract.md`: ILW as the firmware reads it, the rules the driver sends by, and the tables the tests check. `README.md` is for users.
+A Laser Show add-on (unversioned output API; host `48f07a97`) whose driver `:ildawave/ilw` streams to ILDAWaveX16 V2 and V1 boards over ILW, the board's own UDP protocol. The contract is `docs/ilw-contract.md`: ILW as the firmware reads it, the rules the driver sends by, and the tables the tests check. `README.md` is for users.
 
 ## Layout
 
@@ -22,6 +22,7 @@ A Laser Show add-on (output API 1) whose driver `:ildawave/ilw` streams to ILDAW
 ## Rules
 
 - **Only `laser-show.output.api`** from the host, and no other library: Clojure namespaces are global to the app, so bundled libraries clash with other add-ons' (host `docs/OUTPUT_DRIVERS.md` §4.4). The JDK is fine.
+- **Frames are opaque.** Read only through `laser-show.output.api`; the range encoder receives only host frames, never driver-generated blanks.
 - **Namespaces start with `ildawave.`**, never `laser-show.`.
 - **Outside oracle:** `test/ildawave/ilw/sender_vectors.edn` comes from ILDAWaveX16V2's `tools/ilw_sender.py` (`tools/ilw_vectors.py`), and the fake board (`test/ildawave/ilw/fake_board.clj`) follows the firmware's `ilw_protocol.c`. A failing test changes the add-on, never the vectors or the fake's firmware rules. A deliberate change regenerates the vectors from a named ILDAWave commit, in a commit of its own.
 - **Only `send-frame!` sends lit points** (host C-11). The monitor thread does HTTP GETs and writes atoms.

@@ -1,6 +1,6 @@
 # ILW v1 as the board reads it, and what the add-on sends
 
-**Verified against:** ILDAWaveX16V2 `c545ef3` (firmware 0.2.0) and Laser Show `3a4b5257` (output API 1).
+**Firmware reference:** ILDAWaveX16V2 `c545ef3` (firmware 0.2.0). **Host contract:** Laser Show `48f07a97` (unversioned output API). The add-on descriptor’s `:version` is its own release number.
 
 Part A is the firmware's behaviour, read from its source: an outside fact, so a test that disagrees with it changes the add-on, never this part (the fake board, `test/ildawave/ilw/fake_board.clj`, follows it). Part B is what the add-on promises to send. Part C is the pin. Part D has the preflight, monitor and pacing tables the tests check.
 
@@ -89,7 +89,7 @@ The JSON is written by `snprintf`, flat except `active`. The board's own page po
 |---|---|
 | **S-1** | CONFIG in `:open`: two identical datagrams, `flags 0x07`. Again only after S-7's gap (A.2 step 3 can write flash, and any CONFIG empties the ring). |
 | **S-2** | The rate on the wire is `round(rate / 100)`, where rate is `ctx :scan-rate`, lowered to `floor(rate_limit / 100) × 100` when the web API gave a limit. The session's effective rate is that value × 100, and the pacer and `:duration-us` use it. |
-| **S-3** | Points are encoded by `laser-show.output.api/encode-points!` with `{:byte-order :little :fields [[:x :s16] [:y :s16] [:r T] [:g T] [:b T] [:i T]]}`, T `:u16` (XYRGBI16) or `:u8` (XYRGBI8). `:i` is max(r, g, b), and 0 on a dark point (`docs/OUTPUT_DRIVERS.md` E-3). |
+| **S-3** | Host frames are opaque; their point ranges are encoded by `laser-show.output.api/encode-points!` with `{:byte-order :little :fields [[:x :s16] [:y :s16] [:r T] [:g T] [:b T] [:i T]]}`, T `:u16` (XYRGBI16) or `:u8` (XYRGBI8). `:i` is max(r, g, b), and 0 on a dark point (`docs/OUTPUT_DRIVERS.md` E-3). Driver-generated padding repeats one wire record with signed little-endian X/Y and all colour and intensity bytes zero. |
 | **S-4** | A POINTS datagram carries at most `:points-per-packet` points (16–120, default 80): at most 3 + 120 × 12 = 1,443 bytes, under a 1,500-byte MTU. Points flow across frame and copy boundaries; only the last datagram of a send may be short. |
 | **S-5** | The driver is a buffered one (host `docs/OUTPUT_DRIVERS.md` §1.6a): the app sizes each frame to what the queue is missing, repeating it whole, and the driver sends it **once**, whole, in order. A newer frame starts at once, at its dark first point (host C-1). While the board hasn't started (fewer than the start floor sent since its queue emptied, D.1), the run is padded with dark points at the frame's last point up to the floor (W-5). |
 | **S-6** | `[]` after a lit send: CONTROL CLEAR_BUFFER twice, the pacer forgets its estimate, then blank points at (0, 0): the app's budget of them, and at least what pads the run to the start floor; with no budget (the host's push pacing, its recovery and dark tail, host §1.6a), only that pad. Every later `[]`: the same. The next lit frame starts at once. |

@@ -1,6 +1,6 @@
 # ILDAWaveX16 add-on for Laser Show
 
-An add-on for [Laser Show](https://github.com/zbear0808/laser-idn-project) (output API 1). Its driver, `:ildawave/ilw`, streams a projector to an [ILDAWaveX16](https://stanleyprojects.com/projects/ildawavex16v2) V2 (or V1) board over **ILW**, the board's own UDP protocol. ILW carries 16-bit colour and intensity at a fixed point rate.
+An add-on for [Laser Show](https://github.com/zbear0808/laser-idn-project) (tested with host revision `48f07a97`). Its driver, `:ildawave/ilw`, streams a projector to an [ILDAWaveX16](https://stanleyprojects.com/projects/ildawavex16v2) V2 (or V1) board over **ILW**, the board's own UDP protocol. ILW carries 16-bit colour and intensity at a fixed point rate.
 
 The board also speaks IDN, which Laser Show drives without an add-on. Use one or the other for a board, not both at once: two streams into one board fight.
 
@@ -9,7 +9,7 @@ The board also speaks IDN, which Laser Show drives without an add-on. Use one or
 ## Install
 
 1. Download the jar from **Actions → Build and test → ildawave-ilw-jar-…**, or build it (below).
-2. In Laser Show, **Settings → Add-ons → Install add-on…** and pick the jar, or copy it into the add-ons folder (`~/LaserShowProjects/addons/`; `%USERPROFILE%\LaserShowProjects\addons\` on Windows).
+2. In Laser Show, **Settings → Add-ons → Install add-on…** and pick the jar. Replace any older ILDAWave jar rather than keeping two jars with the same add-on ID.
 3. Restart Laser Show.
 4. On the board's web page, **Protocols**: ILW-UDP on (it is by default). Scan also needs IDN on there.
 5. **Projectors → Scan** lists each board as "ILDAWaveX16 AABBCC" (the end of its MAC), or **Add Manual… → ILDAWaveX16 ILW (UDP)** takes its address (`192.168.1.50`, or `ildawavex16v2.local` on macOS, Windows 10+, and Linux with nss-mdns).

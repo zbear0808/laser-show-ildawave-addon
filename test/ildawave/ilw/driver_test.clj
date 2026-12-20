@@ -274,6 +274,39 @@
           (is (= (concat (repeat 1300 (x 0.1)) (repeat 500 (x 0.2)) (repeat 700 (x 0.3))) xs)))
         (finally (driver/close! s))))))
 
+;; Deliberately not Counted, Indexed, Seqable or a stack (peek).
+(deftype OpaqueFrame [points])
+
+(deftest opaque-frame-and-driver-generated-blanks-test
+  (let [encode api/encode-points!
+        x api/x y api/y]
+    (doseq [format [:xyrgbi8 :xyrgbi16]]
+      (testing format
+        (fake/reset-board! *board*)
+        (let [s (open! {:format format} (ctx))
+              frame (OpaqueFrame. (into [[0 0 0 0 0]] (repeat 82 [1.25 -0.5 1 0 0])))
+              ranges (atom [])]
+          (try
+            (with-redefs [api/point-count (fn ^long [^OpaqueFrame f] (count (.-points f)))
+                          api/x (fn ^double [^OpaqueFrame f ^long i] (x (.-points f) i))
+                          api/y (fn ^double [^OpaqueFrame f ^long i] (y (.-points f) i))
+                          api/encode-points! (fn [layout buf ^OpaqueFrame f start end]
+                                               (swap! ranges conj [start end])
+                                               (encode layout buf (.-points f) start end))]
+              (is (= 16 (:transfers (driver/send-frame! s frame {:point-budget 83}))))
+              (driver/send-frame! s (OpaqueFrame. []) {:point-budget 300}))
+            (let [{:keys [samples log points-packets]} (settle)
+                  pad [32767 -16384 -32768 -32768 -32768 -32768]
+                  centre [0 0 -32768 -32768 -32768 -32768]]
+              (is (= [[0 80] [80 83]] @ranges) "only supplied points go through the host encoder")
+              (is (= 32 points-packets) "the frame and its pad share a datagram")
+              (is (= 2560 (count samples)))
+              (is (= [32767 -16384 32767 -32768 -32768 32767] (subvec (nth samples 82) 0 6)))
+              (is (every? #(= pad (subvec % 0 6)) (subvec samples 83 1280)))
+              (is (= 2 (count (filter #{:clear-buffer} log))))
+              (is (every? #(= centre (subvec % 0 6)) (subvec samples 1280))))
+            (finally (driver/close! s))))))))
+
 (deftest pads-to-start-floor-test
   (let [s (open!)
         floor (pacing/start-floor 30000)

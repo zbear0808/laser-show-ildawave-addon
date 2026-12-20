@@ -49,7 +49,6 @@
    Run after jar: clojure -T:build verify-jar."
   [_]
   (check! (and (= :ildawave/addon (:id descriptor))
-               (= 1 (:api descriptor))
                (string? (:name descriptor)) (not (str/blank? (:name descriptor)))
                (string? version) (not (str/blank? version))
                (vector? (:drivers descriptor)) (seq (:drivers descriptor))

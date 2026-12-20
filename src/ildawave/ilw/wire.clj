@@ -9,7 +9,7 @@
    - send-segments!, send-points!: a run of points as POINTS datagrams of
      at most points-per-packet points each (S-4)."
   (:require [laser-show.output.api :as api])
-  (:import [java.nio ByteBuffer]))
+  (:import [java.nio ByteBuffer ByteOrder]))
 
 (set! *warn-on-reflection* true)
 
@@ -99,10 +99,20 @@
   ^ByteBuffer [format points-per-packet]
   (ByteBuffer/allocate (+ HEADER_BYTES (* (long points-per-packet) (point-bytes format)))))
 
+(defn dark-segment
+  "A run of n copies of one wire record with zero RGB and intensity.
+   A driver-generated blank is not a host frame."
+  [point-layout n x y]
+  (let [b (doto (ByteBuffer/allocate (int (api/bytes-per-point point-layout)))
+            (.order ByteOrder/LITTLE_ENDIAN)
+            (.putShort (unchecked-short (api/scale-xy x :s16)))
+            (.putShort (unchecked-short (api/scale-xy y :s16))))]
+    [nil 0 n (.array b)]))
+
 (defn send-segments!
   "Send a run of points as POINTS datagrams of at most points-per-packet
-   points. segments is a sequence of [frame start end], each the points
-   [start, end) of a frame, sent in order and packed across segment
+   points. A segment is [opaque-frame start end] or a dark-segment.
+   Ranges [start,end) are sent in order and packed across segment
    boundaries, so only the last datagram can be short. Each datagram is
    encoded into buf, then (send! buf) is called with buf's position 0 and
    its limit the datagram's length, then the next. Returns the number of
@@ -119,15 +129,18 @@
                            (.flip buf)
                            (send! buf))]
     (loop [segments (seq segments), in-datagram 0, datagrams 0]
-      (if-let [[frame start end] (first segments)]
+      (if-let [[frame start end dark-record] (first segments)]
         (let [start (long start) end (long end)]
           (if (>= start end)
             (recur (next segments) in-datagram datagrams)
             (let [_ (when (zero? in-datagram) (start-datagram!))
                   k (min (- end start) (- ppp in-datagram))
                   in-datagram (+ in-datagram k)]
-              (api/encode-points! point-layout buf frame start (+ start k))
-              (let [segments (if (= (+ start k) end) (next segments) (cons [frame (+ start k) end] (next segments)))]
+              (if dark-record
+                (dotimes [_ k] (.put buf ^bytes dark-record))
+                (api/encode-points! point-layout buf frame start (+ start k)))
+              (let [segments (if (= (+ start k) end) (next segments)
+                                 (cons [frame (+ start k) end dark-record] (next segments)))]
                 (if (= in-datagram ppp)
                   (do (finish-datagram! in-datagram) (recur segments 0 (inc datagrams)))
                   (recur segments in-datagram datagrams))))))

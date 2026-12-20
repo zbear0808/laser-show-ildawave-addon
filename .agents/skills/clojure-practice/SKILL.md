@@ -26,10 +26,10 @@ Adapted from the host repo's `clojure-practice` skill (itself from jlt-commons/j
 
 ## 3. Code on the frame path
 
-The per-frame path: `driver/send-frame!` and what it calls, `next-segments` (the stream cursor), `send-run!`, `pacing/wanted` and `pacing/sent!`, `wire/send-segments!` (the split into POINTS datagrams) and `api/encode-points!`, and the socket sends. The host calls it once per tick per projector, from its streaming thread, holding the session's lock.
+The per-frame path: `driver/send-frame!` and what it calls, `send-run!`, `pacing/run` and `pacing/sent!`, `wire/send-segments!` (the split into POINTS datagrams) and `api/encode-points!`, and the socket sends. The host calls it once per tick per projector, from its streaming thread, holding the session's lock.
 
-- Walk points with `api/encode-points!` over a range, or an indexed `loop`, not `every?`, `doseq`, `for`, `map` or `some` per point: each makes a seq. Per send, a few small vectors (`next-segments`' `[frame start end]` runs) are fine; per point, nothing. The fake board's decoder and the JSON reader run off this path and may stay seq-shaped.
-- Read a point with `api/X`… `api/B` and `nth`, and scale with `api/scale-xy` and `api/scale-color`; don't destructure a point per point.
+- Walk points with `api/encode-points!` over a range, or an indexed `loop`, not `every?`, `doseq`, `for`, `map` or `some` per point: each makes a seq. Per send, a few small vectors (frame ranges and dark runs) are fine; per point, nothing. The fake board's decoder and the JSON reader run off this path and may stay seq-shaped.
+- Treat host frames as opaque. Use `api/point-count` and the indexed accessors (`api/x`, `api/y`) for the padding position; use `api/encode-points!` on host frame ranges. Encode generated dark records separately.
 - A Clojure fn takes primitives only with at most four arguments hinted `^double` or `^long`; with more, or an unhinted one, every call boxes. A `^long` or `^double` fn that ends in `cond … :else v` boxes v; use nested `if`s.
 - Hoist the layout, the CONFIG bytes, the datagram buffer and the packet out of the call: `open-session` builds them once and keeps them in the session.
 - Count before you claim: a speed or garbage claim quotes a before/after measurement naming the machine and its load (`clj-async-profiler` or JFR's allocation profile), or says *unverified*.
