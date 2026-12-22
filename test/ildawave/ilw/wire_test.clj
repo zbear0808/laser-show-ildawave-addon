@@ -3,6 +3,7 @@
             [clojure.java.io :as io]
             [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
+            [ildawave.ilw.test-support :refer [host-frame]]
             [ildawave.ilw.wire :as wire])
   (:import [java.nio ByteBuffer]
            [java.util Arrays]))
@@ -23,7 +24,7 @@
         buf (wire/datagram-buffer format ppp)
         sent (wire/send-points! (fn [^ByteBuffer b]
                                   (swap! out conj (bytes->hex (Arrays/copyOfRange (.array b) 0 (.limit b)))))
-                                buf (wire/layout format) frame n copies ppp)]
+                                buf (wire/layout format) (host-frame frame) n copies ppp)]
     (is (= sent (count @out)))
     @out))
 
