@@ -67,6 +67,11 @@
 
 (defn- now-ns ^long [] (System/nanoTime))
 
+;; What the session last sent, in the :state atom: a record, so the readers
+;; (status, the monitor) keep their keyword lookups, and one is built per
+;; frame instead of a map of boxed counters copied per key.
+(defrecord SendState [lit? ^long last-send-ns ^long points-sent])
+
 (defn- check-config [config]
   (let [{:keys [host port format points-per-packet web-api?] :as config} (merge defaults config)]
     (when-not (and (string? host) (not (str/blank? host)))
@@ -103,6 +108,13 @@
 (defn- send-config! [session]
   (send-twice! session (:config-bytes session)))
 
+(defn- datagram-sender
+  "A send! for wire/send-segments!: packet over buf through socket."
+  [^DatagramSocket socket ^DatagramPacket packet]
+  (fn [^ByteBuffer buf]
+    (.setData packet (.array buf) 0 (.limit buf))
+    (.send socket packet)))
+
 (defn- cancelled! [ctx]
   (when-let [cancelled? (:cancelled? ctx)]
     (when (cancelled?)
@@ -126,13 +138,14 @@
         packet (DatagramPacket. (.array buf) 0 ^InetAddress address (int port))
         session {:host host :port port :address address :socket socket
                  :layout point-layout :buf buf :packet packet
+                 :send! (datagram-sender socket packet)
                  :points-per-packet points-per-packet
                  :config-bytes config-bytes
+                 :clear-bytes (wire/control-packet :clear-buffer)
                  :rate rate
                  :pacer (pacing/make {:rate rate})
                  :lock (ReentrantLock.) :closed? (atom false)
-                 :state (atom {:lit? false :last-send-ns (now-ns) :points-sent 0 :datagrams 0
-                               :clears 0 :reconfigs 0 :sends 0})
+                 :state (atom (->SendState false (now-ns) 0))
                  :board (atom board)}]
     (try
       (send-config! session)
@@ -172,35 +185,34 @@
               (close! session)
               (throw t))))))))
 
-(defn- datagram-sender
-  "A send! for wire/send-segments!: the session's one packet over buf."
-  [session]
-  (let [^DatagramSocket socket (:socket session)
-        ^DatagramPacket packet (:packet session)]
-    (fn [^ByteBuffer buf]
-      (.setData packet (.array buf) 0 (.limit buf))
-      (.send socket packet))))
+(defn- run-points
+  "How many points the run for a frame of n points takes: the frame, or
+   more when the board needs more to start (S-5), or budget for an empty
+   frame (S-6)."
+  ^long [session ^long n budget]
+  (let [floor-left (- (pacing/start-floor (:rate session)) (pacing/run (:pacer session)))]
+    (max n floor-left (if (and (zero? n) budget) (long budget) 0))))
 
 (defn- send-run!
-  "Send the host frame once. If the board needs more points to start,
-   finish the run with dark records at its last position (S-5), or at
-   centre for an empty frame (S-6). Returns [points datagrams]."
-  [session frame n budget now]
-  (let [n (long n)
-        floor-left (- (pacing/start-floor (:rate session)) (pacing/run (:pacer session)))
-        points (max n floor-left (if (and (zero? n) budget) (long budget) 0))
-        blanks (- points n)]
-    (if (zero? points)
-      [0 0]
-      (let [segments (cond-> []
-                       (pos? n) (conj [frame 0 n])
-                       (pos? blanks) (conj (wire/dark-segment (:layout session) blanks
-                                                              (if (pos? n) (api/x frame (dec n)) 0.0)
-                                                              (if (pos? n) (api/y frame (dec n)) 0.0))))
-            datagrams (wire/send-segments! (datagram-sender session) (:buf session) (:layout session)
-                                           segments (:points-per-packet session))]
-        (pacing/sent! (:pacer session) points now)
-        [points datagrams]))))
+  "Send the host frame once, then points - n dark records at its last
+   position, or at centre for an empty frame. Returns the datagrams."
+  [session frame n points now]
+  (if (zero? (long points))
+    0
+    (let [n (long n)
+          blanks (- (long points) n)
+          lit [frame 0 n]
+          dark (when (pos? blanks)
+                 (wire/dark-segment (:layout session) blanks
+                                    (if (pos? n) (api/x frame (dec n)) 0.0)
+                                    (if (pos? n) (api/y frame (dec n)) 0.0)))
+          segments (cond (and (pos? n) dark) [lit dark]
+                         (pos? n) [lit]
+                         :else [dark])
+          datagrams (long (wire/send-segments! (:send! session) (:buf session) (:layout session)
+                                               segments (:points-per-packet session)))]
+      (pacing/sent! (:pacer session) points now)
+      datagrams)))
 
 (defn- check-open!
   "Throw when the session can't send: closed, or the board restarted."
@@ -225,22 +237,21 @@
           (pacing/forget! (:pacer session)))
         (when reconfig?
           (send-config! session)
-          (swap! (:state session) #(-> % (assoc :lit? false) (update :reconfigs inc))))
+          (swap! (:state session) assoc :lit? false))
         (let [n (api/point-count frame)
               clear? (and (:lit? @(:state session)) (zero? n))]
           (when clear?
-            (send-twice! session (wire/control-packet :clear-buffer))
+            (send-twice! session (:clear-bytes session))
             (pacing/forget! (:pacer session))
-            (swap! (:state session) #(-> % (assoc :lit? false) (update :clears inc))))
-          (let [[points datagrams] (send-run! session frame n (:point-budget ctx) now)
+            (swap! (:state session) assoc :lit? false))
+          (let [points (run-points session n (:point-budget ctx))
+                datagrams (long (send-run! session frame n points now))
                 extra (+ (if reconfig? 2 0) (if clear? 2 0))]
-            (swap! (:state session) #(-> % (assoc :lit? (pos? n) :last-send-ns now)
-                                         (update :points-sent + points)
-                                         (update :datagrams + datagrams extra)
-                                         (update :sends inc)))
+            (swap! (:state session) (fn [^SendState st]
+                                      (->SendState (pos? n) now (+ (.-points-sent st) points))))
             (when (pos? n)
-              {:transfers (max 1 (+ (long datagrams) extra))
-               :duration-us (api/scan-duration-us (max 1 (long points)) (:rate session))}))))
+              {:transfers (max 1 (+ datagrams extra))
+               :duration-us (api/scan-duration-us (max 1 points) (:rate session))}))))
       (finally
         (.unlock lock)))))
 
