@@ -3,6 +3,6 @@
 {:buffer-state 248,
  :pacing-buffer-state 224,
  :pacing-sent 144,
- :send-frame-500 3416,
- :send-frame-blank-500 2736,
- :send-segments-500 1312}
+ :send-frame-500 2392,
+ :send-frame-blank-500 1712,
+ :send-segments-500 608}
