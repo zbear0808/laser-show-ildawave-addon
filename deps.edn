@@ -19,6 +19,12 @@
    :extra-deps {io.github.cognitect-labs/test-runner {:git/tag "v0.5.1" :git/sha "dfb30dd"}}
    :main-opts ["-m" "cognitect.test-runner"]}
 
+  ;; clojure -M:dev:scorecard [--write]   bytes allocated per call (test/ildawave/perf/)
+  :scorecard
+  {:extra-paths ["test"]
+   :jvm-opts ["-XX:-DoEscapeAnalysis" "-XX:+UseSerialGC" "-Xmx512m"]
+   :main-opts ["-m" "ildawave.perf.scorecard"]}
+
   ;; clojure -M:kondo --lint src test --fail-level warning   (the host's pinned version)
   :kondo
   {:replace-deps {clj-kondo/clj-kondo {:mvn/version "2026.10.26"}}
