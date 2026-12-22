@@ -1,8 +1,8 @@
 ;; Bytes allocated per call, escape analysis off (ildawave.perf.scorecard).
 ;; Rewrite with clojure -M:dev:scorecard --write, and quote before and after.
-{:buffer-state 536,
- :pacing-buffer-state 536,
- :pacing-sent 672,
- :send-frame-500 3944,
- :send-frame-blank-500 3264,
+{:buffer-state 248,
+ :pacing-buffer-state 224,
+ :pacing-sent 144,
+ :send-frame-500 3416,
+ :send-frame-blank-500 2736,
  :send-segments-500 1312}
