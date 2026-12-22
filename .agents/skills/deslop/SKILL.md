@@ -31,7 +31,7 @@ Adapted from the host repo's `deslop` (itself from cursor/plugins `deslop`). The
 ## Keep
 
 These look like slop, but this add-on requires them:
-- Type hints, `(long x)`, `^long`/`^double` returns, `ByteBuffer`s and index loops (AGENTS.md Type-hint interop; `ildawave.reflection-test` loads every `src/` namespace with the flag on).
+- Type hints, `(long x)`, `^long`/`^double` returns, `ByteBuffer`s and index loops (AGENTS.md Type-hint interop; `ildawave.reflection-test` fails on any reflection or boxed-math warning in `src/`).
 - Bounded waits: `TIMEOUT_MS` on every HTTP connect and read, `CLOSE_LOCK_MS` on `close!`'s `tryLock`, the monitor's bounded `join`, `.get` with a timeout on discovery's futures, `setSoTimeout` on every receive.
 - `close!`'s order and its nested `try`/`finally`s: the STOPs go out, the socket closes and the lock is released whatever failed; with a send stuck, the socket closes first and the STOPs go from a short-lived socket (S-8).
 - Catches that turn a board's silence into data: `preflight`'s `{:answered? false}`, the monitor's nil poll, discovery's nil `ilw-of`. A board whose web page doesn't answer still streams (D.2).
