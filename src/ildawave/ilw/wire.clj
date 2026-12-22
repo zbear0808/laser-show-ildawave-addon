@@ -12,6 +12,7 @@
   (:import [java.nio ByteBuffer ByteOrder]))
 
 (set! *warn-on-reflection* true)
+(set! *unchecked-math* :warn-on-boxed)
 
 (def ^:const MAGIC 0x49)
 (def ^:const VERSION 1)

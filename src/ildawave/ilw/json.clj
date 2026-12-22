@@ -8,6 +8,7 @@
    that isn't one JSON value.")
 
 (set! *warn-on-reflection* true)
+(set! *unchecked-math* :warn-on-boxed)
 
 (defn- fail [^String s ^long i what]
   (throw (ex-info (str "Bad JSON at " i ": " what) {:at i :near (subs s i (min (count s) (+ i 20)))})))

@@ -13,6 +13,7 @@
    pads a run to start-floor (W-5).")
 
 (set! *warn-on-reflection* true)
+(set! *unchecked-math* :warn-on-boxed)
 
 (def ^:const BLOCK
   "Points per block the board forwards to its output processor

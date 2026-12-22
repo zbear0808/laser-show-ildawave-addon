@@ -19,6 +19,7 @@
            [java.nio.charset StandardCharsets]))
 
 (set! *warn-on-reflection* true)
+(set! *unchecked-math* :warn-on-boxed)
 
 (def ^:private logger "ildawave.ilw")
 
