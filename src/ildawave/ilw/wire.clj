@@ -6,7 +6,7 @@
    - config-packet, control-packet: the 7- and 3-byte datagrams;
    - layout: the point record for a format (S-3), for the API's encoder;
    - pps100: the rate on the wire (S-2);
-   - send-segments!, send-points!: a run of points as POINTS datagrams of
+   - send-segments!: a run of points as POINTS datagrams of
      at most points-per-packet points each (S-4)."
   (:require [laser-show.output.api :as api])
   (:import [java.nio ByteBuffer ByteOrder]))
@@ -163,8 +163,3 @@
         (if (pos? in-datagram)
           (do (finish-datagram! send! buf in-datagram) (inc datagrams))
           datagrams)))))
-
-(defn send-points!
-  "Send frame's first n points copies times over (send-segments!)."
-  [send! buf point-layout frame n copies points-per-packet]
-  (send-segments! send! buf point-layout (vec (repeat copies [frame 0 n])) points-per-packet))

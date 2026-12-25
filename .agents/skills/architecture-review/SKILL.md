@@ -40,7 +40,7 @@ Use these in every finding:
    - one concept spread over several namespaces (the web API's replies read in `board_api.clj` and `discovery.clj`; the session's counters in `driver.clj` and the monitor);
    - logic copied between the driver, the board API and Scan that one namespace could own;
    - `send-frame!` deciding and acting at once (the gap, dark and lit cases), against `observe`'s pure-step shape;
-   - a fn public only so a test can reach it (`wire/send-points!`, `driver/open-session`);
+   - a fn public only so a test can reach it (`driver/open-session`);
    - a module that can't be tested through its own interface or a fake.
 
 ## Agents

@@ -1,6 +1,6 @@
 # ILDAWave add-on: agent instructions
 
-A Laser Show add-on (unversioned output API; host `48f07a97`) whose driver `:ildawave/ilw` streams to ILDAWaveX16 V2 and V1 boards over ILW, the board's own UDP protocol. The contract is `docs/ilw-contract.md`: ILW as the firmware reads it, the rules the driver sends by, and the tables the tests check. `README.md` is for users.
+A Laser Show add-on (unversioned output API; host `146bd13b`) whose driver `:ildawave/ilw` streams to ILDAWaveX16 V2 and V1 boards over ILW, the board's own UDP protocol. The contract is `docs/ilw-contract.md`: ILW as the firmware reads it, the rules the driver sends by, and the tables the tests check. `README.md` is for users.
 
 ## Layout
 

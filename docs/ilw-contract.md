@@ -1,6 +1,6 @@
 # ILW v1 as the board reads it, and what the add-on sends
 
-**Firmware reference:** ILDAWaveX16V2 `c545ef3` (firmware 0.2.0). **Host contract:** Laser Show `48f07a97` (unversioned output API). The add-on descriptor’s `:version` is its own release number.
+**Firmware reference:** ILDAWaveX16V2 `c545ef3` (firmware 0.2.0). **Host contract:** Laser Show `146bd13b` (unversioned output API). The add-on descriptor’s `:version` is its own release number.
 
 Part A is the firmware's behaviour, read from its source: an outside fact, so a test that disagrees with it changes the add-on, never this part (the fake board, `test/ildawave/ilw/fake_board.clj`, follows it). Part B is what the add-on promises to send. Part C is the pin. Part D has the preflight, monitor and pacing tables the tests check.
 
