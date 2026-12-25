@@ -1,6 +1,6 @@
 # ILDAWaveX16 add-on for Laser Show
 
-An add-on for [Laser Show](https://github.com/zbear0808/laser-idn-project) (tested with host revision `48f07a97`). Its driver, `:ildawave/ilw`, streams a projector to an [ILDAWaveX16](https://stanleyprojects.com/projects/ildawavex16v2) V2 (or V1) board over **ILW**, the board's own UDP protocol. ILW carries 16-bit colour and intensity at a fixed point rate.
+An add-on for [Laser Show](https://github.com/zbear0808/laser-idn-project) (tested with host revision `146bd13b`). Its driver, `:ildawave/ilw`, streams a projector to an [ILDAWaveX16](https://stanleyprojects.com/projects/ildawavex16v2) V2 (or V1) board over **ILW**, the board's own UDP protocol. ILW carries 16-bit colour and intensity at a fixed point rate.
 
 The board also speaks IDN, which Laser Show drives without an add-on. Use one or the other for a board, not both at once: two streams into one board fight.
 

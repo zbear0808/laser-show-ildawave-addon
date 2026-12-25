@@ -32,7 +32,7 @@ The per-frame path: `driver/send-frame!` and what it calls, `send-run!`, `pacing
 - Treat host frames as opaque. Use `api/point-count` and the indexed accessors (`api/x`, `api/y`) for the padding position; use `api/encode-points!` on host frame ranges. Encode generated dark records separately.
 - A Clojure fn takes primitives only with at most four arguments hinted `^double` or `^long`; with more, or an unhinted one, every call boxes. A `^long` or `^double` fn that ends in `cond … :else v` boxes v; use nested `if`s.
 - Hoist the layout, the CONFIG bytes, the datagram buffer and the packet out of the call: `open-session` builds them once and keeps them in the session.
-- Count before you claim: a speed or garbage claim quotes a before/after measurement naming the machine and its load (`clj-async-profiler` or JFR's allocation profile), or says *unverified*.
+- Count before you claim: a speed or garbage claim quotes a before/after measurement naming the machine and its load (`clojure -M:dev:scorecard` for bytes per call, `clj-async-profiler` or JFR's allocation profile), or says *unverified*.
 - Nothing on this path blocks without a bound: UDP sends don't wait for a peer, `close!` takes the lock with `tryLock` and `CLOSE_LOCK_MS`, and no HTTP request ever runs on the streaming thread but the two preflight GETs in `:open` (S-10).
 - Only `send-frame!` sends lit points (host C-11, W-3); a CONFIG goes out only in `open-session` and after an own gap of `OWN_GAP_MS` (S-7).
 
@@ -49,7 +49,7 @@ Mechanical checks only. Run it alone on a diff or the tree, or as a lens for the
   Propose one alias each: the last segment, or the last two joined when that is ambiguous.
 - **Printing:** `println` or `prn` in `src/`; the add-on logs through `api/log` under `"ildawave.ilw"` or `"ildawave.ilw.discovery"`.
 - **Host reach:** any `laser-show.` namespace in `src/` but `laser-show.output.api`, or any library (AGENTS.md Rules). Tests may require the host's `output.driver` and `output.addons` (`jar_load_test.clj` does, in its child JVM).
-- **Reflection:** `clojure -M:dev:test -n ildawave.reflection-test` is green, and the one-liner in AGENTS.md Commands prints nothing.
+- **Reflection and boxed math:** `clojure -M:dev:test -n ildawave.reflection-test` is green, and the one-liner in AGENTS.md Commands prints nothing.
 - A rule the codebase departs from consistently is one finding, a decision (change the code or the rule), not one per site.
 - Report each as `file:line — rule — note`. Fix only when asked: the mechanical fixes in one commit, each structural one in its own.
 

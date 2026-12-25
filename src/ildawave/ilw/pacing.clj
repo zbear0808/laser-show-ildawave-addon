@@ -13,6 +13,7 @@
    pads a run to start-floor (W-5).")
 
 (set! *warn-on-reflection* true)
+(set! *unchecked-math* :warn-on-boxed)
 
 (def ^:const BLOCK
   "Points per block the board forwards to its output processor
@@ -38,7 +39,12 @@
   "The board's ring of points (docs/ilw-contract.md A.3, ilw.c:50)."
   16384)
 
-(def ^:private empty-queue {:fill 0.0 :at-ns nil :run 0 :measured-at-ns nil})
+(deftype ^:private Queue [^double fill ^boolean timed? ^long at-ns ^long run ^boolean measured?])
+
+;; A Queue, not a map: the host reads :buffer-state every pull and the
+;; driver records every send, and a map of boxed numbers per update was
+;; most of what a frame allocated (test/ildawave/perf/scorecard.edn).
+(def ^:private empty-queue (Queue. 0.0 false 0 0 false))
 
 (defn make
   "A pacer for a stream played at rate pts/s."
@@ -46,50 +52,58 @@
   {:rate (double rate)
    :state (atom empty-queue)})
 
-(defn- drained [{:keys [rate]} {:keys [fill at-ns] :as st} now-ns]
-  (if at-ns
-    (assoc st
-           :fill (max 0.0 (- (double fill) (* (double rate) (/ (- (long now-ns) (long at-ns)) 1e9))))
-           :at-ns now-ns)
-    (assoc st :at-ns now-ns)))
+(defn- drained
+  "q at now-ns: fill less what the board played since q's time."
+  ^Queue [^double rate ^Queue q ^long now-ns]
+  (Queue. (if (.-timed? q)
+            (max 0.0 (- (.-fill q) (* rate (/ (- now-ns (.-at-ns q)) 1e9))))
+            (.-fill q))
+          true now-ns (.-run q) (.-measured? q)))
+
+(defn- drain! [pacer ^long now-ns]
+  (let [rate (double (:rate pacer))]
+    (swap! (:state pacer) #(drained rate % now-ns))))
 
 (defn fill
   "The estimated number of points still queued at now-ns."
-  ^double [pacer now-ns]
-  (:fill (swap! (:state pacer) #(drained pacer % now-ns))))
+  ^double [pacer ^long now-ns]
+  (.-fill ^Queue (drain! pacer now-ns)))
 
 (defn sent!
   "Record that points went out at now-ns."
-  [pacer points now-ns]
-  (swap! (:state pacer) (fn [st] (-> (drained pacer st now-ns)
-                                     (update :fill + (double points))
-                                     (update :run + (long points)))))
+  [pacer ^long points ^long now-ns]
+  (let [rate (double (:rate pacer))]
+    (swap! (:state pacer) (fn [st] (let [^Queue q (drained rate st now-ns)]
+                                     (Queue. (+ (.-fill q) points) true now-ns
+                                             (+ (.-run q) points) (.-measured? q))))))
   nil)
 
 (defn corrected!
   "Take deficit points the board never accepted (UDP loss, a full ring)
    off the estimate at now-ns, and mark it measured."
-  [pacer deficit now-ns]
-  (swap! (:state pacer) (fn [st] (-> (drained pacer st now-ns)
-                                     (update :fill #(max 0.0 (- (double %) (max 0.0 (double deficit)))))
-                                     (assoc :measured-at-ns now-ns))))
+  [pacer deficit ^long now-ns]
+  (let [rate (double (:rate pacer))
+        taken (max 0.0 (double deficit))]
+    (swap! (:state pacer) (fn [st] (let [^Queue q (drained rate st now-ns)]
+                                     (Queue. (max 0.0 (- (.-fill q) taken)) true now-ns
+                                             (.-run q) true)))))
   nil)
 
 (defn run
   "The points sent since the queue last emptied: once they reach
    start-floor the board is playing."
   ^long [pacer]
-  (:run @(:state pacer)))
+  (.-run ^Queue @(:state pacer)))
 
 (defn buffer-state
   "The host's :buffer-state at now-ns: the estimate, whole and within the
    ring, measured once a poll has corrected it since the queue emptied."
-  [pacer now-ns]
-  (let [st (swap! (:state pacer) #(drained pacer % now-ns))]
-    {:queued-points (min CAPACITY (Math/round (double (:fill st))))
+  [pacer ^long now-ns]
+  (let [^Queue q (drain! pacer now-ns)]
+    {:queued-points (min CAPACITY (Math/round (.-fill q)))
      :capacity-points CAPACITY
      :scan-rate (long (:rate pacer))
-     :measured? (some? (:measured-at-ns st))}))
+     :measured? (.-measured? q)}))
 
 (defn forget!
   "Forget the estimate: the board emptied its queue (a CLEAR, or its own

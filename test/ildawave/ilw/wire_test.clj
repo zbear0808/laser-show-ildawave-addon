@@ -3,6 +3,7 @@
             [clojure.java.io :as io]
             [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
+            [ildawave.ilw.test-support :refer [host-frame]]
             [ildawave.ilw.wire :as wire])
   (:import [java.nio ByteBuffer]
            [java.util Arrays]))
@@ -17,13 +18,15 @@
   (str/join " " (map #(format "%02X" (bit-and (long %) 0xFF)) b)))
 
 (defn- datagrams
-  "Every datagram send-points! sends, as hex strings."
+  "Every datagram send-segments! sends for frame's first n points copies
+   times over, as hex strings."
   [format frame n copies ppp]
   (let [out (atom [])
         buf (wire/datagram-buffer format ppp)
-        sent (wire/send-points! (fn [^ByteBuffer b]
-                                  (swap! out conj (bytes->hex (Arrays/copyOfRange (.array b) 0 (.limit b)))))
-                                buf (wire/layout format) frame n copies ppp)]
+        sent (wire/send-segments! (fn [^ByteBuffer b]
+                                    (swap! out conj (bytes->hex (Arrays/copyOfRange (.array b) 0 (.limit b)))))
+                                  buf (wire/layout format)
+                                  (vec (repeat copies [(host-frame frame) 0 n])) ppp)]
     (is (= sent (count @out)))
     @out))
 

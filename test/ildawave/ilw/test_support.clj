@@ -4,6 +4,7 @@
    point-budget/fill, the board's own Stop, and elapsed time."
   (:require [ildawave.ilw.driver :as driver]
             [ildawave.ilw.fake-board :as fake]
+            [laser-show.animation.frame :as frame]
             [laser-show.animation.point-budget :as point-budget]
             [laser-show.backend.streaming-engine :as engine]
             [laser-show.output.api :as api]
@@ -41,11 +42,18 @@
       static (min (long static) (long (:capacity-points state)))
       :else (:capacity-points state))))
 
+(defn host-frame
+  "points, a vector of [x y r g b], as the host hands it over: a packed
+   Frame, since the output API reads no vector of points. A Frame or []
+   passes through."
+  [points]
+  (if (and (vector? points) (seq points)) (frame/from-vectors points) points))
+
 (defn- made
   "frame as the host makes it for budget: repeated whole up to the budget
    within limit (point-budget/fill), then cut to limit (C-12)."
   [frame budget limit]
-  (cond-> (point-budget/fill frame budget limit)
+  (cond-> (point-budget/fill (host-frame frame) budget limit)
     limit (api/cut-frame limit)))
 
 (defn- send-made!

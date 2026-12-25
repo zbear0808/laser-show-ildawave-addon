@@ -1,6 +1,6 @@
 # ILDAWave add-on: agent instructions
 
-A Laser Show add-on (unversioned output API; host `48f07a97`) whose driver `:ildawave/ilw` streams to ILDAWaveX16 V2 and V1 boards over ILW, the board's own UDP protocol. The contract is `docs/ilw-contract.md`: ILW as the firmware reads it, the rules the driver sends by, and the tables the tests check. `README.md` is for users.
+A Laser Show add-on (unversioned output API; host `146bd13b`) whose driver `:ildawave/ilw` streams to ILDAWaveX16 V2 and V1 boards over ILW, the board's own UDP protocol. The contract is `docs/ilw-contract.md`: ILW as the firmware reads it, the rules the driver sends by, and the tables the tests check. `README.md` is for users.
 
 ## Layout
 
@@ -16,7 +16,8 @@ A Laser Show add-on (unversioned output API; host `48f07a97`) whose driver `:ild
 | `test/ildawave/ilw/fake_board.clj`, `fake_idn_responder.clj` | The board's ILW server and web API on loopback, after its firmware; canned IDN-Hello replies |
 | `test/ildawave/ilw/test_support.clj` | What the driver's tests share: the host's ctx, `send!` and `stream!` (the host's pull loop, with its own `pull-step`, `point-budget/fill`, cut and room rule), the board's own Stop, `elapsed-ms` |
 | `test/ildawave/ilw/sender_vectors.edn`, `tools/ilw_vectors.py` | The outside oracle's bytes, and the script that makes them from an ILDAWaveX16V2 checkout |
-| `test/ildawave/jar_load_test.clj`, `reflection_test.clj` | The jar built and loaded through the host's loader in a fresh JVM; every `src/` namespace loaded with `*warn-on-reflection*` |
+| `test/ildawave/jar_load_test.clj`, `reflection_test.clj` | The jar built and loaded through the host's loader in a fresh JVM; every `src/` namespace loaded with no reflection or boxed-math warning |
+| `test/ildawave/perf/scorecard.clj`, `scorecard_test.clj`, `scorecard.edn` | Bytes allocated per call on the per-frame path, in a JVM of its own with escape analysis off, against the baseline (±15%), after the host's scorecard |
 | `build.clj` | `jar` and `verify-jar` |
 
 ## Rules
@@ -27,7 +28,8 @@ A Laser Show add-on (unversioned output API; host `48f07a97`) whose driver `:ild
 - **Outside oracle:** `test/ildawave/ilw/sender_vectors.edn` comes from ILDAWaveX16V2's `tools/ilw_sender.py` (`tools/ilw_vectors.py`), and the fake board (`test/ildawave/ilw/fake_board.clj`) follows the firmware's `ilw_protocol.c`. A failing test changes the add-on, never the vectors or the fake's firmware rules. A deliberate change regenerates the vectors from a named ILDAWave commit, in a commit of its own.
 - **Only `send-frame!` sends lit points** (host C-11). The monitor thread does HTTP GETs and writes atoms.
 - **CONFIG only in `open`, and after an own gap of 400 ms or more** (S-7): each one empties the board's buffer and can write its flash.
-- Type-hint interop: tests load every namespace with `*warn-on-reflection*` on.
+- Type-hint interop and primitive math: every `src/` file sets `*warn-on-reflection*` and `*unchecked-math* :warn-on-boxed` after its `ns` form, and the tests fail on either warning. Unchecked math wraps on overflow, so coerce only values with a known range (rates, counts, nanos), not raw web-API numbers.
+- A change on the per-frame path quotes the scorecard before and after; a saving lowers `scorecard.edn` (`--write`) in the same commit.
 - Comments say why, not what.
 
 ## Commands
@@ -37,16 +39,17 @@ The `:dev` alias needs the host checkout at `../laser-idn-project`, relative to 
 ```sh
 clojure -M:dev:test                               # every test (loopback only, no hardware), the jar test too
 clojure -M:dev:test -n ildawave.ilw.driver-test   # one namespace
-clojure -M:dev:test -n ildawave.reflection-test   # every src/ namespace loads with no reflection warning
+clojure -M:dev:test -n ildawave.reflection-test   # every src/ namespace loads with no reflection or boxed-math warning
+clojure -M:dev:scorecard [--write]                # bytes per call on the per-frame path [rewrite scorecard.edn]
 clojure -M:kondo --lint src test --fail-level warning   # lint, at the host's pinned clj-kondo
 clojure -T:build jar && clojure -T:build verify-jar
 python3 tools/ilw_vectors.py ../ILDAWaveX16V2 > test/ildawave/ilw/sender_vectors.edn
 ```
 
-To see the reflection warnings themselves (every `src/` file sets the flag after its `ns` form):
+To see the warnings themselves (every `src/` file sets both flags after its `ns` form):
 
 ```sh
-clojure -M:dev -e '(set! *warn-on-reflection* true) (doseq [f (file-seq (java.io.File. "src")) :when (.endsWith (str f) ".clj")] (load-file (str f)))' 2>&1 | grep -i 'reflection warning'
+clojure -M:dev -e '(doseq [f (file-seq (java.io.File. "src")) :when (.endsWith (str f) ".clj")] (load-file (str f)))' 2>&1 | grep -iE 'reflection warning|boxed math warning'
 ```
 
 CI (`.github/workflows/build.yml`) runs `clojure -M:dev:test` on ubuntu against the host's `master`, and with `-Srepro` `clojure -T:build jar` and `verify-jar` on Linux, macOS and Windows.

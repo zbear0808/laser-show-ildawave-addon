@@ -17,6 +17,7 @@
            [java.util.concurrent TimeUnit TimeoutException]))
 
 (set! *warn-on-reflection* true)
+(set! *unchecked-math* :warn-on-boxed)
 
 (def ^:private logger "ildawave.ilw.discovery")
 
@@ -70,7 +71,7 @@
 (defn- collect!
   "Send the request to every target, then gather replies until deadline-ns:
    {mac {:mac :host-name :address}}, the first reply per MAC."
-  [targets port deadline-ns]
+  [targets port ^long deadline-ns]
   (with-open [socket (DatagramSocket.)]
     (.setBroadcast socket true)
     (let [request (scan-request 1)]

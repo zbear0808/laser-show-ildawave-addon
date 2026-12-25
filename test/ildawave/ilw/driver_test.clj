@@ -4,7 +4,7 @@
             [ildawave.ilw.driver :as driver]
             [ildawave.ilw.fake-board :as fake]
             [ildawave.ilw.pacing :as pacing]
-            [ildawave.ilw.test-support :refer [board-stop! ctx elapsed-ms send! stream!]]
+            [ildawave.ilw.test-support :refer [board-stop! ctx elapsed-ms host-frame send! stream!]]
             [laser-show.output.api :as api]
             [laser-show.output.driver :as host-driver])
   (:import [java.util.concurrent.locks ReentrantLock]))
@@ -183,10 +183,10 @@
     (try
       (send! s f 20000)
       (let [{:keys [samples dropped-full]} (settle)
-            cut (api/cut-frame f driver/MAX_FRAME_POINTS)]
+            cut (api/cut-frame (host-frame f) driver/MAX_FRAME_POINTS)]
         (is (zero? dropped-full) "the host cut it, so the board drops nothing")
-        (is (= 16384 (count cut) (count samples)))
-        (is (= (map x-of cut) (map first samples))))
+        (is (= 16384 (api/point-count cut) (count samples)))
+        (is (= (map #(api/scale-xy (api/x cut %) :s16) (range (api/point-count cut))) (map first samples))))
       (finally (driver/close! s)))))
 
 (deftest ring-sized-frames-stream-without-a-drop-test
@@ -279,15 +279,15 @@
 
 (deftest opaque-frame-and-driver-generated-blanks-test
   (let [encode api/encode-points!
-        x api/x y api/y]
+        npoints api/point-count x api/x y api/y]
     (doseq [format [:xyrgbi8 :xyrgbi16]]
       (testing format
         (fake/reset-board! *board*)
         (let [s (open! {:format format} (ctx))
-              frame (OpaqueFrame. (into [[0 0 0 0 0]] (repeat 82 [1.25 -0.5 1 0 0])))
+              frame (OpaqueFrame. (host-frame (into [[0 0 0 0 0]] (repeat 82 [1.25 -0.5 1 0 0]))))
               ranges (atom [])]
           (try
-            (with-redefs [api/point-count (fn ^long [^OpaqueFrame f] (count (.-points f)))
+            (with-redefs [api/point-count (fn ^long [^OpaqueFrame f] (npoints (.-points f)))
                           api/x (fn ^double [^OpaqueFrame f ^long i] (x (.-points f) i))
                           api/y (fn ^double [^OpaqueFrame f ^long i] (y (.-points f) i))
                           api/encode-points! (fn [layout buf ^OpaqueFrame f start end]
