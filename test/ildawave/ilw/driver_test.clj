@@ -1,13 +1,18 @@
 (ns ildawave.ilw.driver-test
   "The driver against the fake board on loopback (docs/ilw-contract.md Part B)."
   (:require [clojure.test :refer [deftest is testing use-fixtures]]
+            [ildawave.ilw.board-api :as board-api]
+            [ildawave.ilw.discovery :as discovery]
             [ildawave.ilw.driver :as driver]
             [ildawave.ilw.fake-board :as fake]
             [ildawave.ilw.pacing :as pacing]
             [ildawave.ilw.test-support :refer [board-stop! ctx elapsed-ms host-frame send! stream!]]
+            [ildawave.ilw.wire :as wire]
             [laser-show.output.api :as api]
             [laser-show.output.driver :as host-driver])
-  (:import [java.util.concurrent.locks ReentrantLock]))
+  (:import [java.net DatagramPacket DatagramSocket InetAddress]
+           [java.util Arrays]
+           [java.util.concurrent.locks ReentrantLock]))
 
 (def ^:dynamic *board* nil)
 
@@ -395,3 +400,109 @@
     (try
       (is (< (:error (estimate-error b 10000)) 600) "no worse than a lossy board's")
       (finally (fake/stop! b)))))
+
+(defn- open-dry! [config]
+  ((:open-dry driver/driver) config (ctx)))
+
+(defn- coloured [n rgb]
+  (host-frame (vec (for [i (range n)] (into [(- (/ (* 2.0 i) n) 1.0) 0.5] rgb)))))
+
+(def ^:private warm-up-frames
+  "Every colour path at every datagram split, [] among them, then the
+   longest frame in each colour."
+  (let [colours [[0.0 0.0 0.0] [1.0 0.0 0.0] [0.0 1.0 0.0] [0.0 0.0 1.0] [0.8 0.2 0.9]]
+        frames (fn [sizes] (for [n sizes, rgb colours] (if (zero? n) [] (coloured n rgb))))]
+    (vec (concat (apply concat (repeat 6 (frames [1 2 79 80 81 500 1300 0])))
+                 (frames [driver/MAX_FRAME_POINTS])))))
+
+(defn- results
+  "What the driver's fns say for each of warm-up-frames, on a clock that
+   steps 5 ms a frame, with gaps past the board's blanking (S-7's 100 ms)
+   and its timeout (400 ms) among them."
+  [session-of]
+  (let [clock (atom 0)
+        {:keys [send-frame! buffer-state session-info status close!]} driver/driver]
+    (with-redefs [driver/now-ns (fn ^long [] (long @clock))]
+      (let [s (session-of)]
+        (try
+          (into [(session-info s)]
+                (map-indexed (fn [i frame]
+                               (swap! clock + (* 1000000 (cond (zero? (mod (inc i) 70)) 450
+                                                               (zero? (mod (inc i) 50)) 150
+                                                               :else 5)))
+                               [(send-frame! s frame {:point-budget 300}) (buffer-state s @clock) (status s)]))
+                warm-up-frames)
+          (finally (close! s)))))))
+
+(deftest dry-session-answers-as-a-real-one-test
+  (doseq [format [:xyrgbi16 :xyrgbi8]]
+    (testing format
+      (is (= (results #(open! {:format format} (ctx)))
+             (results #(open-dry! {:format format})))))))
+
+(defn- received
+  "The next datagram waiting at a dry session's receiver, its bytes."
+  [session]
+  (let [^DatagramSocket receiver (:receiver session)
+        packet (DatagramPacket. (byte-array 2048) 2048)]
+    (.setSoTimeout receiver 1000)
+    (.receive receiver packet)
+    (vec (Arrays/copyOf (.getData packet) (.getLength packet)))))
+
+(deftest dry-session-reaches-only-loopback-test
+  (let [refuse (fn [what] (fn [& _] (throw (AssertionError. (str what " called")))))
+        logged (atom [])]
+    (with-redefs [driver/resolve-host (refuse "resolve-host")
+                  driver/open (refuse "open")
+                  board-api/preflight (refuse "preflight")
+                  board-api/start-monitor! (refuse "start-monitor!")
+                  discovery/discover (refuse "discover")
+                  api/log (fn [level & _] (swap! logged conj level))]
+      (doseq [config [{} {:host "192.0.2.1" :port 1 :web-api? true} {:host "no-such-board.invalid"}
+                      {:format :xyrgbi8 :points-per-packet 16 :web-api? true}]]
+        (testing config
+          (let [s (open-dry! config)
+                ^DatagramSocket receiver (:receiver s)]
+            (try
+              (is (.isLoopbackAddress (.getLocalAddress receiver)))
+              (is (= [(.getLocalAddress receiver) (.getLocalPort receiver)] [(:address s) (:port s)])
+                  "every send goes to the session's address: its own receiver")
+              (let [config-bytes (vec (wire/config-packet (:format config :xyrgbi16) 300))]
+                (is (= [config-bytes config-bytes] [(received s) (received s)]) "S-1's CONFIGs"))
+              (send! s (marked 500 0.5) 500)
+              (is (= [wire/MAGIC wire/TYPE_POINTS (:points-per-packet config 80)] (take 3 (received s))))
+              (finally (driver/close! s)))))))
+    (is (not-any? #{:info :warn :error} @logged))))
+
+(deftest dry-session-closes-everything-test
+  (let [threads #(set (keys (Thread/getAllStackTraces)))
+        before (threads)
+        closed? (fn [s] (mapv #(.isClosed ^DatagramSocket (% s)) [:socket :receiver]))
+        a (open-dry! {})
+        b (open-dry! {})]
+    (driver/close! a)
+    (driver/close! a)
+    (is (= [true true] (closed? a)))
+    (testing "another dry session runs on"
+      (is (= [false false] (closed? b)))
+      (is (map? (send! b (marked 500 0.5) 500))))
+    (testing "with a send stuck"
+      (let [^ReentrantLock lock (:lock b)
+            holder (doto (Thread. (fn [] (.lock lock) (Thread/sleep 300) (.unlock lock))) .start)]
+        (while (not (.isLocked lock)) (Thread/onSpinWait))
+        (let [t0 (System/nanoTime)]
+          (driver/close! b)
+          (is (< (elapsed-ms t0) 500)))
+        (is (= [true true] (closed? b)))
+        (.join holder)))
+    (is (empty? (remove before (threads))) "no thread of its own")))
+
+(deftest failed-dry-open-leaves-nothing-open-test
+  (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Stopped while opening"
+                        ((:open-dry driver/driver) {} (assoc (ctx) :cancelled? (constantly true)))))
+  (let [opened (atom nil)]
+    (with-redefs [driver/send-config! (fn [session] (reset! opened session) (throw (ex-info "no send" {})))]
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"no send" (open-dry! {}))))
+    (is (.isClosed ^DatagramSocket (:socket @opened)))
+    (with-open [again (DatagramSocket. (int (:port @opened)) (InetAddress/getLoopbackAddress))]
+      (is (.isBound again) "the receiver's port is free again"))))

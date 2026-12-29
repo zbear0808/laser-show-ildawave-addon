@@ -120,22 +120,17 @@
     (when (cancelled?)
       (throw (ex-info "Stopped while opening" {})))))
 
-(defn open-session
-  "Open a session to the board at config's host (config already checked)
-   at pps100, the rate on the wire (S-2), and send its two CONFIGs (S-1).
-   The session runs at pps100 × 100 pts/s. board is the :board atom's
-   first value (board-api/board-info, or {} without the web API)."
-  [config ctx pps100 board]
-  (cancelled! ctx)
+(defn- start-session
+  "A session to config's port at address (config already checked), its two
+   CONFIGs sent (S-1). The rest as open-session's."
+  [config ^InetAddress address pps100 board]
   (let [{:keys [host port format points-per-packet]} config
-        address (resolve-host host)
-        _ (cancelled! ctx)
         rate (* 100 (long pps100))
         config-bytes (wire/config-packet format pps100)
         point-layout (wire/layout format)
         buf (wire/datagram-buffer format points-per-packet)
         socket (DatagramSocket.)
-        packet (DatagramPacket. (.array buf) 0 ^InetAddress address (int port))
+        packet (DatagramPacket. (.array buf) 0 address (int port))
         session {:host host :port port :address address :socket socket
                  :layout point-layout :buf buf :packet packet
                  :send! (datagram-sender socket packet)
@@ -150,12 +145,25 @@
     (try
       (send-config! session)
       (swap! (:state session) assoc :last-send-ns (now-ns))
-      (api/log :info logger (str "ILW to " host ":" port " at " rate " pts/s, "
-                                 (name format)))
       session
       (catch Throwable t
         (.close socket)
         (throw t)))))
+
+(defn open-session
+  "Open a session to the board at config's host (config already checked)
+   at pps100, the rate on the wire (S-2), and send its two CONFIGs (S-1).
+   The session runs at pps100 × 100 pts/s. board is the :board atom's
+   first value (board-api/board-info, or {} without the web API)."
+  [config ctx pps100 board]
+  (cancelled! ctx)
+  (let [{:keys [host port format]} config
+        address (resolve-host host)
+        _ (cancelled! ctx)
+        session (start-session config address pps100 board)]
+    (api/log :info logger (str "ILW to " host ":" port " at " (:rate session) " pts/s, "
+                               (name format)))
+    session))
 
 (declare close!)
 
@@ -184,6 +192,29 @@
             (catch Throwable t
               (close! session)
               (throw t))))))))
+
+(defn open-dry
+  "The driver's :open-dry: a session to a loopback socket of its own
+   (:receiver, which close! closes too), whatever address, port or
+   :web-api? config has. No lookup, no web API, no monitor.
+
+   Nothing reads the receiver: the kernel drops what doesn't fit its
+   buffer, as for a board that is behind, and a bound socket is enough to
+   keep an ICMP refusal off the sending one. A thread to drain it would
+   take CPU from the JIT at launch."
+  [config ctx]
+  (cancelled! ctx)
+  (let [loopback (InetAddress/getLoopbackAddress)
+        receiver (DatagramSocket. 0 loopback)]
+    (try
+      (let [config (check-config (assoc config
+                                        :host (.getHostAddress loopback)
+                                        :port (.getLocalPort receiver)))]
+        (assoc (start-session config loopback (wire/pps100 (:scan-rate ctx) nil) {})
+               :receiver receiver))
+      (catch Throwable t
+        (.close receiver)
+        (throw t)))))
 
 (defn- run-points
   "How many points the run for a frame of n points takes: the frame, or
@@ -272,7 +303,8 @@
 (defn close!
   "The driver's :close!: two STOPs, then the socket closes (S-8). With a send
    stuck on the streaming thread, the socket closes first, which ends it,
-   and the STOPs go out from a short-lived socket. A second call does
+   and the STOPs go out from a short-lived socket. A dry session's receiver
+   closes last, so the STOPs have somewhere to go. A second call does
    nothing."
   [session]
   (when (compare-and-set! (:closed? session) false true)
@@ -285,18 +317,22 @@
                         (dotimes [_ 2]
                           (.send s (DatagramPacket. stop (alength stop) ^InetAddress (:address session)
                                                     (int (:port session))))))]
-      (if (.tryLock lock CLOSE_LOCK_MS TimeUnit/MILLISECONDS)
-        (try
+      (try
+        (if (.tryLock lock CLOSE_LOCK_MS TimeUnit/MILLISECONDS)
           (try
-            (send-stops! socket)
+            (try
+              (send-stops! socket)
+              (finally
+                (.close socket)))
             (finally
-              (.close socket)))
-          (finally
-            (.unlock lock)))
-        (do
-          (.close socket)
-          (with-open [s (DatagramSocket.)]
-            (send-stops! s))))))
+              (.unlock lock)))
+          (do
+            (.close socket)
+            (with-open [s (DatagramSocket.)]
+              (send-stops! s))))
+        (finally
+          (when-let [^DatagramSocket receiver (:receiver session)]
+            (.close receiver))))))
   nil)
 
 (defn status
@@ -332,6 +368,7 @@
            :capabilities {:scan-rate {:min 1000 :max (* 100 wire/MAX_PPS100) :default 30000}
                           :max-points-per-frame nil}
            :open open
+           :open-dry (fn [config ctx] (open-dry config ctx))
            :send-frame! (fn [session frame ctx] (send-frame! session frame ctx))
            :buffer-state (fn [session now-ns] (buffer-state session now-ns))
            :session-info (fn [session] (session-info session))

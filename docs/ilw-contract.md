@@ -132,6 +132,14 @@ A rate of 30,303 pts/s goes out as 303 (`2F 01`) and runs at 30,300. With a boar
 - **W-5.** A run (the points since the queue emptied) is padded with dark points to `(prefill(rate) + 1) × 256`, so output always starts (A.4); padding comes only before that.
 - **W-6.** The last datagrams of a session are two STOPs.
 
+### B.3 `:open-dry`, the warm-up's session (`driver-test/dry-session-*`)
+
+At launch the app may stream made-up, lit frames to `(:open-dry config ctx)` so the JVM has compiled the send path before a show. The session is a real one (same fns, same bytes, same rules above) with one difference: its address is a UDP socket of its own on loopback, which `:close!` closes last. Any `:host`, `:port` or `:web-api?` in the config is ignored: no lookup, no web API, no monitor, no Scan, and nothing logged at INFO. `{}` opens one with the defaults.
+
+- **The socket isn't read.** The kernel drops what its buffer can't hold. Being bound is what matters: a send to a closed port would come back as an ICMP refusal. A draining thread would compete with the JIT for the CPU.
+- **One session warms one point format**, the config's `:format` (default `:xyrgbi16`), since the format picks the layout the encoder runs. A rig with boards on both formats needs two sessions, one with `:format :xyrgbi16` and one with `:format :xyrgbi8`.
+- **Not warmed:** the web API's preflight and monitor, so `:measured?` stays false.
+
 ## C. The pin
 
 Committed before the codec existed:
