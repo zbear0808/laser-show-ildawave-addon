@@ -39,11 +39,10 @@
   "The board's ring of points (docs/ilw-contract.md A.3, ilw.c:50)."
   16384)
 
+;; Primitive fields: one is built on every pull and every send. at-ns means
+;; nothing until timed?, since nanoTime has no value to spare for "never".
 (deftype ^:private Queue [^double fill ^boolean timed? ^long at-ns ^long run ^boolean measured?])
 
-;; A Queue, not a map: the host reads :buffer-state every pull and the
-;; driver records every send, and a map of boxed numbers per update was
-;; most of what a frame allocated (test/ildawave/perf/scorecard.edn).
 (def ^:private empty-queue (Queue. 0.0 false 0 0 false))
 
 (defn make

@@ -67,9 +67,8 @@
 
 (defn- now-ns ^long [] (System/nanoTime))
 
-;; What the session last sent, in the :state atom: a record, so the readers
-;; (status, the monitor) keep their keyword lookups, and one is built per
-;; frame instead of a map of boxed counters copied per key.
+;; The :state atom's value. A record: its longs are unboxed for the one built
+;; per frame, and status and the monitor read it by keyword.
 (defrecord SendState [lit? ^long last-send-ns ^long points-sent])
 
 (defn- check-config [config]
@@ -132,7 +131,7 @@
         socket (DatagramSocket.)
         packet (DatagramPacket. (.array buf) 0 address (int port))
         session {:host host :port port :address address :socket socket
-                 :layout point-layout :buf buf :packet packet
+                 :layout point-layout :buf buf
                  :send! (datagram-sender socket packet)
                  :points-per-packet points-per-packet
                  :config-bytes config-bytes

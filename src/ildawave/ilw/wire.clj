@@ -135,8 +135,7 @@
    position 0 and its limit the datagram's length, then the next. Returns
    the number of datagrams."
   [send! ^ByteBuffer buf point-layout segments points-per-packet]
-  ;; An index and a cursor into segments, not a seq rebuilt for each
-  ;; datagram: this runs once a frame on the streaming thread.
+  ;; By index, since a seq would allocate for every datagram.
   (let [ppp (long points-per-packet)
         segment-count (count segments)]
     (loop [si 0

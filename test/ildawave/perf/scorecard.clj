@@ -17,8 +17,7 @@
             [laser-show.animation.frame :as frame])
   (:import [com.sun.management ThreadMXBean]
            [java.lang.management ManagementFactory]
-           [java.net DatagramSocket InetAddress]
-           [java.nio ByteBuffer]))
+           [java.net DatagramSocket InetAddress]))
 
 (set! *warn-on-reflection* true)
 
@@ -52,7 +51,7 @@
   []
   (let [f500 (host-frame 500)
         point-layout (wire/layout :xyrgbi16)
-        ^ByteBuffer buf (wire/datagram-buffer :xyrgbi16 wire/MAX_POINTS_PER_PACKET)
+        buf (wire/datagram-buffer :xyrgbi16 wire/MAX_POINTS_PER_PACKET)
         discard (fn [_] nil)
         pacer (pacing/make {:rate 30000})]
     ;; A sink the datagrams go to and are never read from: the kernel drops

@@ -1,6 +1,6 @@
 (ns ildawave.perf.scorecard-test
-  "The allocation scorecard against scorecard.edn: a metric fails above
-   its baseline × 1.15 (+ 64 bytes, for the small ones) and below × 0.85,
+  "The allocation scorecard against scorecard.edn: a metric fails more
+   than 15% + 64 bytes (slack for the small ones) above or below its baseline,
    so a saving is written down as well as a regression caught. The counts
    come from a JVM of its own (ildawave.perf.scorecard)."
   (:require [clojure.edn :as edn]
