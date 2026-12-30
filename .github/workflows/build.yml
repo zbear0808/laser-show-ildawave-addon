@@ -37,7 +37,7 @@ jobs:
         uses: actions/setup-java@v6
         with:
           distribution: temurin
-          java-version: '25'
+          java-version: '27'
 
       - name: Set up Clojure CLI
         uses: DeLaGuardo/setup-clojure@13.7.0
@@ -74,7 +74,7 @@ jobs:
         uses: actions/setup-java@v6
         with:
           distribution: temurin
-          java-version: '25'
+          java-version: '27'
 
       - name: Set up Clojure CLI
         uses: DeLaGuardo/setup-clojure@13.7.0

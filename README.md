@@ -62,7 +62,7 @@ At low power, with a beam stop:
 
 ## Build and test
 
-Needs the Clojure CLI and Java 22+ (developed on Java 25). The `:dev` alias puts the host app on the classpath from `../laser-idn-project`.
+Needs the Clojure CLI and Java 22+ (developed and tested in CI on Java 27). The `:dev` alias puts the host app on the classpath from `../laser-idn-project`.
 
 ```sh
 clojure -M:dev:test                  # every test: loopback fakes, no hardware
